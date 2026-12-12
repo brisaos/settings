@@ -1,6 +1,7 @@
 #include "a11y.hpp"
 #include "backend/auth.hpp"
 #include "backend/display.hpp"
+#include "backend/network.hpp"
 #include "backend/personalization.hpp"
 #include "backend/services.hpp"
 #include "backend/storage.hpp"
@@ -496,14 +497,15 @@ void test_settings_app_end_to_end_and_hidpi() {
     sapp.handle_resize(960, 640);
 
     /* Verify deterministic page registration order & populated SearchIndex. */
-    assert(sapp.registry().count() == 7);
+    assert(sapp.registry().count() == 8);
     assert(strcmp(sapp.registry().at(0)->meta().id, "home") == 0);
     assert(strcmp(sapp.registry().at(1)->meta().id, "system") == 0);
     assert(strcmp(sapp.registry().at(2)->meta().id, "display") == 0);
-    assert(strcmp(sapp.registry().at(3)->meta().id, "personalization") == 0);
-    assert(strcmp(sapp.registry().at(4)->meta().id, "time_lang") == 0);
-    assert(strcmp(sapp.registry().at(5)->meta().id, "accessibility") == 0);
-    assert(strcmp(sapp.registry().at(6)->meta().id, "lock") == 0);
+    assert(strcmp(sapp.registry().at(3)->meta().id, "network") == 0);
+    assert(strcmp(sapp.registry().at(4)->meta().id, "personalization") == 0);
+    assert(strcmp(sapp.registry().at(5)->meta().id, "time_lang") == 0);
+    assert(strcmp(sapp.registry().at(6)->meta().id, "accessibility") == 0);
+    assert(strcmp(sapp.registry().at(7)->meta().id, "lock") == 0);
     assert(sapp.search_index().count() >= 10);
     assert(strcmp(sapp.registry().current_page_id(), "home") == 0);
 
@@ -545,7 +547,7 @@ void test_settings_app_end_to_end_and_hidpi() {
     assert(sapp.handle_global_key(alt_right));
     assert(strcmp(sapp.registry().current_page_id(), "personalization") == 0);
 
-    /* Ctrl+3 jumps to Display; Ctrl+6 jumps to Accessibility; Ctrl+7 jumps to Lock Screen. */
+    /* Ctrl+3 -> Display, Ctrl+4 -> Network, Ctrl+7 -> Accessibility, Ctrl+8 -> Lock Screen. */
     ui::KeyEvent ctrl_3;
     ctrl_3.kind = ui::KeyEventKind::Down;
     ctrl_3.keycode = KEY_3;
@@ -553,14 +555,19 @@ void test_settings_app_end_to_end_and_hidpi() {
     assert(sapp.handle_global_key(ctrl_3));
     assert(strcmp(sapp.registry().current_page_id(), "display") == 0);
 
-    ui::KeyEvent ctrl_6 = ctrl_3;
-    ctrl_6.keycode = KEY_6;
-    assert(sapp.handle_global_key(ctrl_6));
-    assert(strcmp(sapp.registry().current_page_id(), "accessibility") == 0);
+    ui::KeyEvent ctrl_4 = ctrl_3;
+    ctrl_4.keycode = KEY_4;
+    assert(sapp.handle_global_key(ctrl_4));
+    assert(strcmp(sapp.registry().current_page_id(), "network") == 0);
 
     ui::KeyEvent ctrl_7 = ctrl_3;
     ctrl_7.keycode = KEY_7;
     assert(sapp.handle_global_key(ctrl_7));
+    assert(strcmp(sapp.registry().current_page_id(), "accessibility") == 0);
+
+    ui::KeyEvent ctrl_8 = ctrl_3;
+    ctrl_8.keycode = KEY_8;
+    assert(sapp.handle_global_key(ctrl_8));
     assert(strcmp(sapp.registry().current_page_id(), "lock") == 0);
 
     /* Search jump into Stage 2/3 sections (system.storage & appearance.wallpaper). */
@@ -649,7 +656,7 @@ void test_settings_app_end_to_end_and_hidpi() {
     /* Open and close Lock Screen modal configure dialog cleanly in sandbox mode. */
     assert(sapp.navigate_to("lock"));
     sapp.handle_resize(960, 640);
-    ui::Widget *lock_card = sapp.registry().at(6)->find_setting_widget("lock.profile");
+    ui::Widget *lock_card = sapp.registry().at(7)->find_setting_widget("lock.profile");
     assert(lock_card != nullptr);
     ui::Button *cfg_btn = nullptr;
     for (size_t c = 0; c < lock_card->children().size(); c++) {
@@ -1123,6 +1130,61 @@ void test_ui_kit_previews() {
     printf("[PASS] test_ui_kit_previews\n");
 }
 
+void test_network_backend() {
+    char tmp_dir[] = "/tmp/brisa-settings-net-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    settings::ConfigStore cfg;
+    cfg.set_sandbox_dir(tmp_dir);
+
+    ui::String run_net = ui::String::format("%s/run/net", tmp_dir);
+    ui::String run_dir = ui::String::format("%s/run", tmp_dir);
+    write_text_file(ui::String::format("%s/eth0", run_net.c_str()).c_str(),
+                    "iface=eth0\ntype=ethernet\nstate=online\nlink=up\ncarrier=up\n"
+                    "mtu=1500\nmac=52:54:00:12:34:56\nip=10.0.2.15/24\n"
+                    "gateway=10.0.2.2\ndns=10.0.2.3\n");
+    write_text_file(ui::String::format("%s/dhcp-eth0.lease", run_dir.c_str()).c_str(),
+                    "iface=eth0\nip=10.0.2.15\nprefix=24\nserver=10.0.2.2\nlease=86400\n");
+    write_text_file(cfg.resolve_system_path("/etc/resolv.conf").c_str(),
+                    "nameserver 10.0.2.3\nnameserver 1.1.1.1\n");
+    write_text_file(cfg.resolve_system_path("/etc/hosts").c_str(),
+                    "127.0.0.1 localhost\n");
+
+    settings::NetworkPaths np;
+    np.ctl_sock = "";
+    np.run_net_dir = run_net.c_str();
+    np.run_dir = run_dir.c_str();
+    np.sys_net_dir = "";
+    np.fwctl_bin = "/nonexistent";
+
+    settings::NetworkSnapshot ns = settings::collect_network_info(&cfg, np, false);
+    assert(ns.online && ns.ifaces.size() == 1);
+    assert(ns.ifaces[0].name == "eth0" && ns.ifaces[0].has_lease);
+    assert(ns.ifaces[0].lease_server == "10.0.2.2" && ns.ifaces[0].lease_secs == 86400);
+    assert(ns.nameservers.size() == 2 && ns.nameservers[0] == "10.0.2.3");
+    assert(ns.hosts.size() == 1 && ns.hosts[0].names == "localhost");
+
+    /* Host editing & DNS saving in sandbox. */
+    ui::String err;
+    assert(settings::add_hosts_entry("10.0.2.20", "brisa-srv", &cfg, np, &err));
+    ui::Vec<ui::String> servers;
+    servers.push_back(ui::String("9.9.9.9"));
+    assert(settings::save_resolv_nameservers(servers, &cfg, np, &err));
+    settings::NetworkSnapshot ns2 = settings::collect_network_info(&cfg, np, false);
+    assert(ns2.hosts.size() == 2 && ns2.nameservers.size() == 1 && ns2.nameservers[0] == "9.9.9.9");
+
+    /* Firewall mutation and netctl must be blocked in sandbox. */
+    assert(!settings::run_firewall_action("apply", &cfg, np, true, &err));
+    assert(!settings::send_net_control("RENEW", "eth0", &cfg, np, true, &err));
+
+    /* Live DNS lookup fallback (localhost). */
+    ui::String dns_out;
+    assert(settings::run_network_diagnostic(settings::DiagnosticKind::Dns, "localhost", np, &dns_out));
+    assert(strstr(dns_out.c_str(), "127.0.0.1") != nullptr ||
+           strstr(dns_out.c_str(), "::1") != nullptr);
+
+    printf("[PASS] test_network_backend\n");
+}
+
 } // namespace
 
 int main() {
@@ -1138,6 +1200,7 @@ int main() {
     test_services_and_auth_backends();
     test_personalization_and_display_backends();
     test_ui_kit_previews();
+    test_network_backend();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }
