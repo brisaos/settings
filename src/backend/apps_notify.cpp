@@ -103,6 +103,18 @@ ui::String resolve_pins_path(const ConfigStore *cfg, const AppsNotifyPaths &path
     return ui::String("/tmp/brisa-pins.conf");
 }
 
+ui::String resolve_persistent_pins_path(const ConfigStore *cfg, const AppsNotifyPaths &paths) {
+    if (paths.pins_path && paths.pins_path[0]) return ui::String();
+    if (cfg && cfg->is_sandboxed()) {
+        return ui::String::format("%s/config/pins.conf", cfg->sandbox_dir().c_str());
+    }
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/') {
+        return ui::String::format("%s/.config/brisa/pins.conf", home);
+    }
+    return ui::String();
+}
+
 ui::String resolve_notify_sock(const AppsNotifyPaths &paths) {
     if (paths.notify_sock && paths.notify_sock[0]) return ui::String(paths.notify_sock);
     const char *rt = getenv("XDG_RUNTIME_DIR");
@@ -214,7 +226,12 @@ ui::Vec<AppEntryInfo> collect_registered_apps(const ConfigStore *cfg, const Apps
 
     ui::Vec<ui::String> pins;
     ui::String pins_p = resolve_pins_path(cfg, paths);
-    if (read_pins_file(pins_p.c_str(), pins)) {
+    ui::String persist_p = resolve_persistent_pins_path(cfg, paths);
+    bool have_pins = read_pins_file(pins_p.c_str(), pins);
+    if (!have_pins && !persist_p.empty()) {
+        have_pins = read_pins_file(persist_p.c_str(), pins);
+    }
+    if (have_pins) {
         for (size_t i = 0; i < apps.size(); i++) {
             apps[i].pinned = false;
             for (size_t j = 0; j < pins.size(); j++) {
@@ -243,6 +260,7 @@ bool set_app_taskbar_pinned(const char *app_id, bool pinned, ConfigStore *cfg,
     if (!app_id || !app_id[0]) return false;
     ui::Vec<AppEntryInfo> apps = collect_registered_apps(cfg, paths);
     ui::String pins_p = resolve_pins_path(cfg, paths);
+    ui::String persist_p = resolve_persistent_pins_path(cfg, paths);
     ui::String body("# BrisaOS taskbar pinned apps\n");
     for (size_t i = 0; i < apps.size(); i++) {
         bool is_p = (apps[i].id == app_id) ? pinned : apps[i].pinned;
@@ -251,7 +269,11 @@ bool set_app_taskbar_pinned(const char *app_id, bool pinned, ConfigStore *cfg,
             body.push_back('\n');
         }
     }
-    return ConfigStore::write_file_atomic(pins_p.c_str(), body.c_str(), body.size());
+    bool ok = ConfigStore::write_file_atomic(pins_p.c_str(), body.c_str(), body.size());
+    if (!persist_p.empty()) {
+        ok = ConfigStore::write_file_atomic(persist_p.c_str(), body.c_str(), body.size()) && ok;
+    }
+    return ok;
 }
 
 bool set_app_desktop_icon(const char *app_id, bool enabled, ConfigStore *cfg,

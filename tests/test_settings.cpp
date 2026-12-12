@@ -1329,6 +1329,18 @@ void test_apps_notify_backend() {
     ui::Vec<settings::AppEntryInfo> list2 = settings::collect_registered_apps(&cfg, ap);
     assert(list2[0].pinned && list2[0].desktop_icon);
 
+    /* Pins also persist outside runtime tmpfs when using default sandbox/config pins.conf. */
+    settings::AppsNotifyPaths ap_persist;
+    ap_persist.sys_apps_dir = sys_apps.c_str();
+    ap_persist.fallback_apps_dir = "";
+    ap_persist.user_apps_dir = usr_apps.c_str();
+    ap_persist.notify_sock = "/nonexistent-notify.sock";
+    assert(settings::set_app_taskbar_pinned("explorer", true, &cfg, ap_persist));
+    unlink(ui::String::format("%s/desktop-pins.conf", cfg.runtime_dir().c_str()).c_str());
+    ui::Vec<settings::AppEntryInfo> list_after_wipe =
+        settings::collect_registered_apps(&cfg, ap_persist);
+    assert(list_after_wipe[0].pinned);
+
     /* File associations + ConfigStore MIME default override (with '/' sanitized safely). */
     assert(settings::set_mime_default_app("inode/directory", "terminal", &cfg));
     ui::Vec<settings::FileAssocInfo> assocs = settings::collect_file_associations(list2, &cfg);
