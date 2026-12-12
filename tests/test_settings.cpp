@@ -1,4 +1,5 @@
 #include "a11y.hpp"
+#include "backend/storage.hpp"
 #include "backend/sys_info.hpp"
 #include "config_store.hpp"
 #include "i18n_local.hpp"
@@ -765,6 +766,63 @@ void test_sys_info_backend() {
     printf("[PASS] test_sys_info_backend\n");
 }
 
+void test_storage_backend() {
+    char tmp_dir[] = "/tmp/brisa-settings-storage-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    settings::ConfigStore cfg;
+    cfg.set_sandbox_dir(tmp_dir);
+
+    ui::String mounts_path = ui::String::format("%s/mounts", tmp_dir);
+    ui::String by_lbl = ui::String::format("%s/by-label", tmp_dir);
+    ui::String by_uuid = ui::String::format("%s/by-uuid", tmp_dir);
+    ui::String media_dir = ui::String::format("%s/media", tmp_dir);
+    ui::String usb_mp = ui::String::format("%s/USB\\040DRIVE", media_dir.c_str());
+    ui::String usb_real = ui::String::format("%s/USB DRIVE", media_dir.c_str());
+
+    assert(settings::ConfigStore::ensure_parent_dirs(ui::String::format("%s/x", by_lbl.c_str()).c_str()));
+    assert(settings::ConfigStore::ensure_parent_dirs(ui::String::format("%s/x", by_uuid.c_str()).c_str()));
+    assert(settings::ConfigStore::ensure_parent_dirs(ui::String::format("%s/x", usb_real.c_str()).c_str()));
+    assert(symlink("../../vda2", ui::String::format("%s/BrisaRoot", by_lbl.c_str()).c_str()) == 0);
+    assert(symlink("../../sda1", ui::String::format("%s/MYUSB", by_lbl.c_str()).c_str()) == 0);
+    assert(symlink("../../sda1", ui::String::format("%s/1234-ABCD", by_uuid.c_str()).c_str()) == 0);
+
+    ui::String mtxt = ui::String::format(
+        "rootfs / rootfs rw 0 0\n"
+        "proc /proc proc rw,nosuid 0 0\n"
+        "tmpfs /tmp tmpfs rw 0 0\n"
+        "/dev/vda2 / ext4 rw,relatime 0 0\n"
+        "/dev/sda1 %s vfat ro,relatime 0 0\n",
+        usb_mp.c_str());
+    write_text_file(mounts_path.c_str(), mtxt.c_str());
+
+    settings::StoragePaths sp;
+    sp.mounts_path = mounts_path.c_str();
+    sp.media_dir = media_dir.c_str();
+    sp.disk_by_label_dir = by_lbl.c_str();
+    sp.disk_by_uuid_dir = by_uuid.c_str();
+    sp.query_statvfs = true;
+
+    settings::StorageSummary sum = settings::collect_storage_info(sp);
+    assert(sum.mounts.size() == 2);
+    assert(sum.removable_count == 1);
+    assert(sum.mounts[0].mountpoint == "/");
+    assert(sum.mounts[0].fs_type == "ext4");
+    assert(sum.mounts[0].label == "BrisaRoot");
+    assert(sum.mounts[0].has_stats && sum.mounts[0].total_bytes > 0);
+    assert(sum.mounts[1].mountpoint == usb_real);
+    assert(sum.mounts[1].label == "MYUSB");
+    assert(sum.mounts[1].uuid == "1234-ABCD");
+    assert(sum.mounts[1].removable && sum.mounts[1].read_only);
+
+    /* Non-removable and sandboxed eject protections. */
+    ui::String err;
+    assert(!settings::eject_removable_mount("/", &cfg, sp, true, &err));
+    assert(!settings::eject_removable_mount(usb_real.c_str(), &cfg, sp, true, &err));
+    assert(!err.empty());
+
+    printf("[PASS] test_storage_backend\n");
+}
+
 } // namespace
 
 int main() {
@@ -776,6 +834,7 @@ int main() {
     test_nav_shell_and_search_palette();
     test_settings_app_end_to_end_and_hidpi();
     test_sys_info_backend();
+    test_storage_backend();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }
