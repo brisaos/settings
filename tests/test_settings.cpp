@@ -1,5 +1,7 @@
 #include "a11y.hpp"
 #include "backend/auth.hpp"
+#include "backend/display.hpp"
+#include "backend/personalization.hpp"
 #include "backend/services.hpp"
 #include "backend/storage.hpp"
 #include "backend/sys_info.hpp"
@@ -943,6 +945,73 @@ void test_services_and_auth_backends() {
     printf("[PASS] test_services_and_auth_backends\n");
 }
 
+void test_personalization_and_display_backends() {
+    char tmp_dir[] = "/tmp/brisa-settings-p3d-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    settings::ConfigStore cfg;
+    cfg.set_sandbox_dir(tmp_dir);
+
+    /* Wallpaper scanner finds built-in + sorted custom SVG/PNG files. */
+    ui::String wp_dir = ui::String::format("%s/wallpapers", tmp_dir);
+    write_text_file(ui::String::format("%s/ocean-wave.svg", wp_dir.c_str()).c_str(), "<svg/>");
+    write_text_file(ui::String::format("%s/brisa-dawn.png", wp_dir.c_str()).c_str(), "PNG");
+    write_text_file(ui::String::format("%s/notes.txt", wp_dir.c_str()).c_str(), "ignore");
+
+    settings::PersonalizationPaths pp;
+    pp.primary_dir = wp_dir.c_str();
+    pp.fallback_dir = "";
+    ui::Vec<settings::WallpaperEntry> list = settings::scan_wallpapers(pp);
+    assert(list.size() == 3);
+    assert(list[0].is_builtin);
+    assert(list[1].id == "brisa-dawn.png");
+    assert(list[2].id == "ocean-wave.svg" && list[2].is_svg);
+
+    /* Personalization state save/load + runtime wallpaper.conf mirror. */
+    settings::PersonalizationState ps;
+    ps.theme = ui::ThemeMode::Dark;
+    ps.accent = gfx::Color::rgb(16, 124, 65);
+    ps.wallpaper_path = list[2].path;
+    ps.wallpaper_mode = settings::WallpaperMode::Fit;
+    ps.solid_color = gfx::Color::rgb(12, 34, 56);
+    assert(settings::save_personalization_state(&cfg, ps));
+
+    settings::PersonalizationState reloaded = settings::load_personalization_state(&cfg);
+    assert(reloaded.theme == ui::ThemeMode::Dark);
+    assert(reloaded.wallpaper_mode == settings::WallpaperMode::Fit);
+    assert(reloaded.wallpaper_path == list[2].path);
+    ui::String wp_conf = read_whole_file(
+        ui::String::format("%s/wallpaper.conf", cfg.runtime_dir().c_str()).c_str());
+    assert(strstr(wp_conf.c_str(), "mode=fit") != nullptr);
+
+    /* WCAG contrast check: default Brisa Blue vs Light surface and text_on_accent. */
+    settings::ContrastReport cr =
+        settings::evaluate_accent_contrast(gfx::Color::rgb(0, 103, 192), ui::ThemeMode::Light);
+    assert(cr.on_accent_ratio >= 4.5f && cr.aa);
+
+    /* Backlight sysfs + ConfigStore display.conf persistence. */
+    ui::String bl_dir = ui::String::format("%s/backlight", tmp_dir);
+    write_text_file(ui::String::format("%s/acpi_video0/max_brightness", bl_dir.c_str()).c_str(),
+                    "200\n");
+    write_text_file(ui::String::format("%s/acpi_video0/brightness", bl_dir.c_str()).c_str(),
+                    "100\n");
+    settings::DisplayPaths dp;
+    dp.backlight_dir = bl_dir.c_str();
+    settings::BacklightState bl = settings::collect_backlight_state(&cfg, dp);
+    assert(bl.available && bl.max_raw == 200 && bl.percent == 50);
+
+    assert(settings::apply_brightness_percent(85, &cfg, &bl, dp));
+    assert(cfg.get_int("display.brightness", 0) == 85);
+    assert(settings::save_display_scale_preference(&cfg, "Virtual-1", 150));
+    assert(cfg.get_int("display.scale_Virtual-1", 100) == 150);
+
+    /* Fallback monitor builder + null-safe Wayland monitor discovery. */
+    assert(settings::collect_monitors_from_wayland(nullptr).empty());
+    ui::Vec<settings::MonitorInfo> fb = settings::fallback_monitors_for_window(1920, 1080, 180u);
+    assert(fb.size() == 1 && fb[0].primary && fb[0].logical_w == 1920 && fb[0].scale == 2);
+
+    printf("[PASS] test_personalization_and_display_backends\n");
+}
+
 } // namespace
 
 int main() {
@@ -956,6 +1025,7 @@ int main() {
     test_sys_info_backend();
     test_storage_backend();
     test_services_and_auth_backends();
+    test_personalization_and_display_backends();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }
