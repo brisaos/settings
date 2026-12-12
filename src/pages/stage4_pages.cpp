@@ -829,12 +829,16 @@ class AppsNotifyPage : public SettingsPage {
         }
 
         ui::Vec<AppEntryInfo> apps = collect_registered_apps(ctx_ ? ctx_->config : nullptr);
+        app_pins_.clear();
+        app_desk_.clear();
         apps_exp_->body()->clear_children();
         apps_exp_->set_summary_pill(ui::String::format("%zu", apps.size()).c_str(),
                                     PillTone::Accent);
         const char *lang = settings_locale();
         for (size_t i = 0; i < apps.size(); i++) {
             const AppEntryInfo &a = apps[i];
+            app_pins_.push_back(a.pinned);
+            app_desk_.push_back(a.desktop_icon);
             auto *row = new ui::Row();
             row->set_main_align(ui::MainAlign::SpaceBetween);
             row->set_cross_align(ui::Align::Center);
@@ -855,28 +859,33 @@ class AppsNotifyPage : public SettingsPage {
             auto *btns = new ui::Row();
             btns->set_gap(6);
             ui::String id_copy = a.id;
-            bool next_pin = !a.pinned;
+            size_t row_idx = i;
             auto *pin_btn = new ui::Button(
                 a.pinned ? loc_str("Unpin", "Desfijar") : loc_str("Pin", "Fijar"),
                 a.pinned ? ui::ButtonVariant::Accent : ui::ButtonVariant::Standard);
-            pin_btn->on_click = [this, pin_btn, id_copy, next_pin]() {
+            pin_btn->on_click = [this, pin_btn, id_copy, row_idx]() {
+                if (row_idx >= app_pins_.size()) return;
+                bool next_pin = !app_pins_[row_idx];
                 if (set_app_taskbar_pinned(id_copy.c_str(), next_pin,
                                            ctx_ ? ctx_->config : nullptr)) {
+                    app_pins_[row_idx] = next_pin;
                     pin_btn->set_variant(next_pin ? ui::ButtonVariant::Accent
                                                   : ui::ButtonVariant::Standard);
-                    pin_btn->set_label(next_pin ? loc_str("Pinned", "Fijado")
-                                                : loc_str("Unpinned", "Sin fijar"));
+                    pin_btn->set_label(next_pin ? loc_str("Unpin", "Desfijar")
+                                                : loc_str("Pin", "Fijar"));
                 }
             };
 
-            bool next_desk = !a.desktop_icon;
             auto *desk_btn = new ui::Button(
                 a.desktop_icon ? loc_str("Desktop: On", "Escritorio: Sí")
                                : loc_str("Desktop: Off", "Escritorio: No"),
                 ui::ButtonVariant::Standard);
-            desk_btn->on_click = [this, desk_btn, id_copy, next_desk]() {
+            desk_btn->on_click = [this, desk_btn, id_copy, row_idx]() {
+                if (row_idx >= app_desk_.size()) return;
+                bool next_desk = !app_desk_[row_idx];
                 if (set_app_desktop_icon(id_copy.c_str(), next_desk,
                                          ctx_ ? ctx_->config : nullptr)) {
+                    app_desk_[row_idx] = next_desk;
                     desk_btn->set_label(next_desk ? loc_str("Desktop: On", "Escritorio: Sí")
                                                   : loc_str("Desktop: Off", "Escritorio: No"));
                 }
@@ -991,6 +1000,8 @@ class AppsNotifyPage : public SettingsPage {
     SectionHeader *sec_apps_ = nullptr;
     ExpanderCard *apps_exp_ = nullptr;
     ExpanderCard *assoc_exp_ = nullptr;
+    ui::Vec<bool> app_pins_;
+    ui::Vec<bool> app_desk_;
 };
 
 } // namespace
