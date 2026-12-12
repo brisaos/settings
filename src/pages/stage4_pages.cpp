@@ -1,6 +1,9 @@
 #include "pages/stage4_pages.hpp"
 
+#include "backend/input.hpp"
 #include "backend/network.hpp"
+#include "backend/storage.hpp"
+#include "backend/sys_info.hpp"
 #include "i18n_local.hpp"
 #include "layout.hpp"
 #include "ui_kit/setting_cards.hpp"
@@ -373,10 +376,349 @@ class NetworkPage : public SettingsPage {
     ui::TextBox *host_name_input_ = nullptr;
 };
 
+/* ---------------- 2. DevicesInputPage ---------------- */
+
+class DevicesInputPage : public SettingsPage {
+  public:
+    PageMeta meta() const override {
+        PageMeta m;
+        m.id = "devices";
+        m.icon = "terminal";
+        m.title_en = "Devices & Input";
+        m.title_es = "Dispositivos y entrada";
+        m.subtitle_en = "Keyboard layout, key repeat, input devices, USB, and modules";
+        m.subtitle_es = "Distribución de teclado, repetición, entrada, USB y módulos";
+        m.order = 35;
+        return m;
+    }
+
+    ui::Widget *build_view(PageContext &ctx) override {
+        ctx_ = &ctx;
+        auto *col = new ui::Column();
+        col->set_gap(10);
+        col->set_cross_align(ui::Align::Stretch);
+
+        sec_kbd_ = new SectionHeader("");
+        col->add_child(sec_kbd_);
+
+        keymap_card_ = new SettingCard("terminal", "", "");
+        keymap_combo_ = new ui::ComboBox();
+        keymap_combo_->set_fixed_width(140);
+        keymap_combo_->on_change = [this](int32_t idx) {
+            if (suppress_ || idx < 0 || static_cast<size_t>(idx) >= keymaps_.size()) return;
+            state_.active_keymap = keymaps_[static_cast<size_t>(idx)];
+            persist_input();
+            if (ctx_ && ctx_->show_toast) {
+                ui::String msg = ui::String::format("%s: %s",
+                                                    loc_str("Keymap applied", "Mapa aplicado"),
+                                                    state_.active_keymap.c_str());
+                ctx_->show_toast(msg.c_str(), false, nullptr);
+            }
+        };
+        keymap_card_->set_trailing(keymap_combo_);
+        col->add_child(keymap_card_);
+
+        repeat_rate_card_ = new SettingCard("terminal", "", "");
+        auto *rr_row = new ui::Row();
+        rr_row->set_gap(8);
+        rr_row->set_cross_align(ui::Align::Center);
+        rate_pill_ = new StatusPill("25 cps", PillTone::Accent, true, false);
+        rate_slider_ = new ui::Slider(10.0f, 60.0f, 25.0f);
+        rate_slider_->set_fixed_width(160);
+        rate_slider_->set_step(5.0f);
+        rate_slider_->on_change = [this](float v) {
+            if (suppress_) return;
+            state_.repeat_rate_cps = static_cast<int32_t>(v + 0.5f);
+            persist_input();
+            ui::String txt = ui::String::format("%d cps", state_.repeat_rate_cps);
+            if (rate_pill_) rate_pill_->set_text(txt.c_str());
+        };
+        rr_row->add_child(rate_pill_);
+        rr_row->add_child(rate_slider_);
+        repeat_rate_card_->set_trailing(rr_row);
+        col->add_child(repeat_rate_card_);
+
+        repeat_delay_card_ = new SettingCard("terminal", "", "");
+        auto *rd_row = new ui::Row();
+        rd_row->set_gap(8);
+        rd_row->set_cross_align(ui::Align::Center);
+        delay_pill_ = new StatusPill("400 ms", PillTone::Neutral, true, false);
+        delay_slider_ = new ui::Slider(150.0f, 800.0f, 400.0f);
+        delay_slider_->set_fixed_width(160);
+        delay_slider_->set_step(50.0f);
+        delay_slider_->on_change = [this](float v) {
+            if (suppress_) return;
+            state_.repeat_delay_ms = static_cast<int32_t>(v + 0.5f);
+            persist_input();
+            ui::String txt = ui::String::format("%d ms", state_.repeat_delay_ms);
+            if (delay_pill_) delay_pill_->set_text(txt.c_str());
+        };
+        rd_row->add_child(delay_pill_);
+        rd_row->add_child(delay_slider_);
+        repeat_delay_card_->set_trailing(rd_row);
+        col->add_child(repeat_delay_card_);
+
+        test_card_ = new SettingCard("edit", "", "");
+        typing_box_ = new ui::TextBox("Test ñ, á, symbols, repeat...");
+        typing_box_->set_fixed_width(240);
+        test_card_->set_trailing(typing_box_);
+        col->add_child(test_card_);
+
+        sec_hw_ = new SectionHeader("");
+        col->add_child(sec_hw_);
+
+        devices_exp_ = new ExpanderCard("desktop", "", "");
+        devices_exp_->set_expanded(true);
+        col->add_child(devices_exp_);
+
+        usb_exp_ = new ExpanderCard("folder", "", "");
+        col->add_child(usb_exp_);
+
+        modules_exp_ = new ExpanderCard("settings", "", "");
+        col->add_child(modules_exp_);
+
+        refresh_locale();
+        on_refresh();
+        return col;
+    }
+
+    void on_enter() override { on_refresh(); }
+
+    void on_refresh() override {
+        if (!keymap_combo_) return;
+        keymaps_ = scan_keymaps();
+        state_ = load_input_state(ctx_ ? ctx_->config : nullptr);
+
+        suppress_ = true;
+        keymap_combo_->clear_items();
+        int32_t sel = 0;
+        for (size_t i = 0; i < keymaps_.size(); i++) {
+            keymap_combo_->add_item(keymaps_[i].c_str());
+            if (keymaps_[i] == state_.active_keymap) sel = static_cast<int32_t>(i);
+        }
+        keymap_combo_->set_selected_index(sel);
+
+        if (rate_slider_) rate_slider_->set_value(static_cast<float>(state_.repeat_rate_cps));
+        if (rate_pill_) {
+            rate_pill_->set_text(ui::String::format("%d cps", state_.repeat_rate_cps).c_str());
+        }
+        if (delay_slider_) delay_slider_->set_value(static_cast<float>(state_.repeat_delay_ms));
+        if (delay_pill_) {
+            delay_pill_->set_text(ui::String::format("%d ms", state_.repeat_delay_ms).c_str());
+        }
+        suppress_ = false;
+
+        populate_devices();
+        populate_usb();
+        populate_modules();
+    }
+
+    void register_search(SearchIndex &index) const override {
+        {
+            SearchItem it;
+            it.setting_id = "input.keymap";
+            it.page_id = "devices";
+            it.icon = "terminal";
+            it.title_en = "Keyboard Layout & Keymap";
+            it.title_es = "Distribución y mapa de teclado";
+            it.desc_en = "Switch /etc/keymap layout (us, es, latam) and key repeat";
+            it.desc_es = "Cambiar mapa de teclado (/etc/keymap) y repetición";
+            it.category_en = "Devices & Input";
+            it.category_es = "Dispositivos y entrada";
+            it.keywords = "keyboard keymap layout us es latam repeat loadkeys teclado";
+            it.value_provider = []() { return load_input_state().active_keymap; };
+            index.add(ui::move(it));
+        }
+        {
+            SearchItem it;
+            it.setting_id = "input.devices";
+            it.page_id = "devices";
+            it.icon = "desktop";
+            it.title_en = "Input Devices (/dev/input/event*)";
+            it.title_es = "Dispositivos de entrada (/dev/input)";
+            it.desc_en = "Detected keyboards, mice, touchpads, USB drives, and kernel modules";
+            it.desc_es = "Teclados, ratones, touchpads, USB y módulos del kernel";
+            it.category_en = "Devices & Input";
+            it.category_es = "Dispositivos y entrada";
+            it.keywords = "input event mouse touchpad usb modules drivers lsinput lsmod";
+            index.add(ui::move(it));
+        }
+    }
+
+    ui::Widget *find_setting_widget(const char *setting_id) override {
+        if (!setting_id) return nullptr;
+        if (strcmp(setting_id, "input.keymap") == 0) return keymap_card_;
+        if (strcmp(setting_id, "input.devices") == 0) return devices_exp_;
+        return nullptr;
+    }
+
+    void set_setting_highlight(const char *setting_id, float strength) override {
+        if (!setting_id) return;
+        if (strcmp(setting_id, "input.keymap") == 0 && keymap_card_) {
+            keymap_card_->set_highlight(strength);
+        } else if (strcmp(setting_id, "input.devices") == 0 && devices_exp_) {
+            devices_exp_->set_highlight(strength);
+        }
+    }
+
+    void refresh_locale() override {
+        if (!sec_kbd_) return;
+        sec_kbd_->set_title(loc_str("Keyboard & Typing", "Teclado y escritura"));
+        keymap_card_->set_title(loc_str("Keyboard Layout", "Distribución de teclado"));
+        keymap_card_->set_subtitle(loc_str("/usr/share/keymaps + /etc/keymap (loadkeys)",
+                                           "/usr/share/keymaps + /etc/keymap (loadkeys)"));
+        repeat_rate_card_->set_title(loc_str("Repeat Rate", "Velocidad de repetición"));
+        repeat_rate_card_->set_subtitle(loc_str("Characters per second while holding a key",
+                                                "Caracteres por segundo al mantener una tecla"));
+        repeat_delay_card_->set_title(loc_str("Repeat Delay", "Retardo de repetición"));
+        repeat_delay_card_->set_subtitle(loc_str("Wait before key repeat begins (ms)",
+                                                 "Espera antes de iniciar la repetición (ms)"));
+        test_card_->set_title(loc_str("Live Typing Test", "Prueba de escritura"));
+        test_card_->set_subtitle(loc_str("Verify characters and repeat responsiveness",
+                                         "Comprobá caracteres y respuesta de repetición"));
+        if (typing_box_) {
+            typing_box_->set_placeholder(loc_str("Type here to test...", "Escribí acá para probar..."));
+        }
+        sec_hw_->set_title(loc_str("Connected Hardware & Kernel Modules",
+                                   "Hardware conectado y módulos del kernel"));
+        devices_exp_->set_title(loc_str("Input Devices (evdev)", "Dispositivos de entrada (evdev)"));
+        devices_exp_->set_subtitle(loc_str("Classified from /sys/class/input/event*",
+                                           "Clasificados desde /sys/class/input/event*"));
+        usb_exp_->set_title(loc_str("Removable USB Drives", "Unidades USB extraíbles"));
+        usb_exp_->set_subtitle(loc_str("Auto-mounted under /media/*",
+                                       "Montadas automáticamente en /media/*"));
+        modules_exp_->set_title(loc_str("Loaded Kernel Modules", "Módulos del kernel cargados"));
+        modules_exp_->set_subtitle(loc_str("Live list from /proc/modules",
+                                           "Lista en vivo de /proc/modules"));
+        on_refresh();
+    }
+
+  private:
+    void persist_input() {
+        apply_keymap_and_repeat(state_, ctx_ ? ctx_->config : nullptr, InputPaths(), true, nullptr);
+    }
+
+    void populate_devices() {
+        if (!devices_exp_) return;
+        devices_exp_->body()->clear_children();
+        ui::Vec<InputDeviceInfo> devs = collect_input_devices();
+        devices_exp_->set_summary_pill(ui::String::format("%zu", devs.size()).c_str(),
+                                       devs.empty() ? PillTone::Neutral : PillTone::Success);
+        if (devs.empty()) {
+            auto *lbl = new ui::Label(loc_str("No sysfs input event nodes readable",
+                                              "Sin nodos evdev legibles en sysfs"),
+                                      ui::TextStyle::Caption);
+            lbl->set_secondary(true);
+            devices_exp_->body()->add_child(lbl);
+            return;
+        }
+        size_t limit = devs.size() > 10 ? 10 : devs.size();
+        for (size_t i = 0; i < limit; i++) {
+            auto *row = new ui::Row();
+            row->set_main_align(ui::MainAlign::SpaceBetween);
+            row->set_cross_align(ui::Align::Center);
+            ui::String txt = ui::String::format("%s (%s)", devs[i].name.c_str(),
+                                                devs[i].event_node.c_str());
+            row->add_child(new ui::Label(txt.c_str(), ui::TextStyle::Caption));
+            row->add_child(new StatusPill(input_device_kind_label(devs[i].kind),
+                                          PillTone::Neutral, true, false));
+            devices_exp_->body()->add_child(row);
+        }
+    }
+
+    void populate_usb() {
+        if (!usb_exp_) return;
+        usb_exp_->body()->clear_children();
+        StorageSummary st = collect_storage_info();
+        usb_exp_->set_summary_pill(ui::String::format("%d", st.removable_count).c_str(),
+                                   st.removable_count > 0 ? PillTone::Accent : PillTone::Neutral);
+        if (st.removable_count == 0) {
+            auto *lbl = new ui::Label(loc_str("No removable USB drives mounted in /media",
+                                              "No hay unidades USB montadas en /media"),
+                                      ui::TextStyle::Caption);
+            lbl->set_secondary(true);
+            usb_exp_->body()->add_child(lbl);
+            return;
+        }
+        for (size_t i = 0; i < st.mounts.size(); i++) {
+            if (!st.mounts[i].removable) continue;
+            const MountEntry &m = st.mounts[i];
+            auto *row = new ui::Row();
+            row->set_main_align(ui::MainAlign::SpaceBetween);
+            row->set_cross_align(ui::Align::Center);
+            ui::String t = ui::String::format("%s (%s · %s)", m.mountpoint.c_str(), m.device.c_str(),
+                                              m.fs_type.c_str());
+            row->add_child(new ui::Label(t.c_str(), ui::TextStyle::Caption));
+            ui::String mp = m.mountpoint;
+            auto *ej = new ui::Button(loc_str("Eject", "Expulsar"), ui::ButtonVariant::Standard);
+            ej->on_click = [this, ej, mp]() {
+                ui::String err;
+                if (eject_removable_mount(mp.c_str(), ctx_ ? ctx_->config : nullptr,
+                                          StoragePaths(), true, &err)) {
+                    ej->set_enabled(false);
+                    ej->set_label(loc_str("Ejected", "Expulsado"));
+                } else if (ctx_ && ctx_->show_toast) {
+                    ctx_->show_toast(err.c_str(), true, nullptr);
+                }
+            };
+            row->add_child(ej);
+            usb_exp_->body()->add_child(row);
+        }
+    }
+
+    void populate_modules() {
+        if (!modules_exp_) return;
+        modules_exp_->body()->clear_children();
+        ui::Vec<KernelModuleInfo> mods = collect_kernel_modules();
+        modules_exp_->set_summary_pill(ui::String::format("%zu", mods.size()).c_str(),
+                                       PillTone::Neutral);
+        if (mods.empty()) {
+            auto *lbl = new ui::Label(loc_str("No loadable kernel modules active",
+                                              "Sin módulos cargables activos"),
+                                      ui::TextStyle::Caption);
+            lbl->set_secondary(true);
+            modules_exp_->body()->add_child(lbl);
+            return;
+        }
+        size_t limit = mods.size() > 14 ? 14 : mods.size();
+        for (size_t i = 0; i < limit; i++) {
+            ui::String line = ui::String::format("%s (%s · %s)", mods[i].name.c_str(),
+                                                 format_bytes_human(mods[i].size_bytes).c_str(),
+                                                 mods[i].state.c_str());
+            auto *lbl = new ui::Label(line.c_str(), ui::TextStyle::Caption);
+            lbl->set_secondary(true);
+            modules_exp_->body()->add_child(lbl);
+        }
+    }
+
+    PageContext *ctx_ = nullptr;
+    bool suppress_ = false;
+    ui::Vec<ui::String> keymaps_;
+    InputSettingsState state_;
+
+    SectionHeader *sec_kbd_ = nullptr;
+    SettingCard *keymap_card_ = nullptr;
+    ui::ComboBox *keymap_combo_ = nullptr;
+    SettingCard *repeat_rate_card_ = nullptr;
+    ui::Slider *rate_slider_ = nullptr;
+    StatusPill *rate_pill_ = nullptr;
+    SettingCard *repeat_delay_card_ = nullptr;
+    ui::Slider *delay_slider_ = nullptr;
+    StatusPill *delay_pill_ = nullptr;
+    SettingCard *test_card_ = nullptr;
+    ui::TextBox *typing_box_ = nullptr;
+
+    SectionHeader *sec_hw_ = nullptr;
+    ExpanderCard *devices_exp_ = nullptr;
+    ExpanderCard *usb_exp_ = nullptr;
+    ExpanderCard *modules_exp_ = nullptr;
+};
+
 } // namespace
 
 void register_stage4_pages(PageRegistry &registry) {
     registry.register_page(new NetworkPage());
+    registry.register_page(new DevicesInputPage());
 }
 
 } // namespace settings

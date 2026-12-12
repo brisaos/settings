@@ -1,6 +1,7 @@
 #include "a11y.hpp"
 #include "backend/auth.hpp"
 #include "backend/display.hpp"
+#include "backend/input.hpp"
 #include "backend/network.hpp"
 #include "backend/personalization.hpp"
 #include "backend/services.hpp"
@@ -497,15 +498,16 @@ void test_settings_app_end_to_end_and_hidpi() {
     sapp.handle_resize(960, 640);
 
     /* Verify deterministic page registration order & populated SearchIndex. */
-    assert(sapp.registry().count() == 8);
+    assert(sapp.registry().count() == 9);
     assert(strcmp(sapp.registry().at(0)->meta().id, "home") == 0);
     assert(strcmp(sapp.registry().at(1)->meta().id, "system") == 0);
     assert(strcmp(sapp.registry().at(2)->meta().id, "display") == 0);
     assert(strcmp(sapp.registry().at(3)->meta().id, "network") == 0);
-    assert(strcmp(sapp.registry().at(4)->meta().id, "personalization") == 0);
-    assert(strcmp(sapp.registry().at(5)->meta().id, "time_lang") == 0);
-    assert(strcmp(sapp.registry().at(6)->meta().id, "accessibility") == 0);
-    assert(strcmp(sapp.registry().at(7)->meta().id, "lock") == 0);
+    assert(strcmp(sapp.registry().at(4)->meta().id, "devices") == 0);
+    assert(strcmp(sapp.registry().at(5)->meta().id, "personalization") == 0);
+    assert(strcmp(sapp.registry().at(6)->meta().id, "time_lang") == 0);
+    assert(strcmp(sapp.registry().at(7)->meta().id, "accessibility") == 0);
+    assert(strcmp(sapp.registry().at(8)->meta().id, "lock") == 0);
     assert(sapp.search_index().count() >= 10);
     assert(strcmp(sapp.registry().current_page_id(), "home") == 0);
 
@@ -560,14 +562,19 @@ void test_settings_app_end_to_end_and_hidpi() {
     assert(sapp.handle_global_key(ctrl_4));
     assert(strcmp(sapp.registry().current_page_id(), "network") == 0);
 
-    ui::KeyEvent ctrl_7 = ctrl_3;
-    ctrl_7.keycode = KEY_7;
-    assert(sapp.handle_global_key(ctrl_7));
-    assert(strcmp(sapp.registry().current_page_id(), "accessibility") == 0);
+    ui::KeyEvent ctrl_5 = ctrl_3;
+    ctrl_5.keycode = KEY_5;
+    assert(sapp.handle_global_key(ctrl_5));
+    assert(strcmp(sapp.registry().current_page_id(), "devices") == 0);
 
     ui::KeyEvent ctrl_8 = ctrl_3;
     ctrl_8.keycode = KEY_8;
     assert(sapp.handle_global_key(ctrl_8));
+    assert(strcmp(sapp.registry().current_page_id(), "accessibility") == 0);
+
+    ui::KeyEvent ctrl_9 = ctrl_3;
+    ctrl_9.keycode = KEY_9;
+    assert(sapp.handle_global_key(ctrl_9));
     assert(strcmp(sapp.registry().current_page_id(), "lock") == 0);
 
     /* Search jump into Stage 2/3 sections (system.storage & appearance.wallpaper). */
@@ -656,7 +663,7 @@ void test_settings_app_end_to_end_and_hidpi() {
     /* Open and close Lock Screen modal configure dialog cleanly in sandbox mode. */
     assert(sapp.navigate_to("lock"));
     sapp.handle_resize(960, 640);
-    ui::Widget *lock_card = sapp.registry().at(7)->find_setting_widget("lock.profile");
+    ui::Widget *lock_card = sapp.registry().at(8)->find_setting_widget("lock.profile");
     assert(lock_card != nullptr);
     ui::Button *cfg_btn = nullptr;
     for (size_t c = 0; c < lock_card->children().size(); c++) {
@@ -1185,6 +1192,65 @@ void test_network_backend() {
     printf("[PASS] test_network_backend\n");
 }
 
+void test_input_backend() {
+    char tmp_dir[] = "/tmp/brisa-settings-input-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    settings::ConfigStore cfg;
+    cfg.set_sandbox_dir(tmp_dir);
+
+    ui::String km_dir = ui::String::format("%s/keymaps", tmp_dir);
+    ui::String sys_in = ui::String::format("%s/sysinput", tmp_dir);
+    ui::String mods = ui::String::format("%s/modules", tmp_dir);
+    write_text_file(ui::String::format("%s/us.map", km_dir.c_str()).c_str(), "keycode 16 = q\n");
+    write_text_file(ui::String::format("%s/latam.map", km_dir.c_str()).c_str(), "keycode 16 = q\n");
+    write_text_file(ui::String::format("%s/event0/device/name", sys_in.c_str()).c_str(),
+                    "AT Translated Keyboard\n");
+    write_text_file(ui::String::format("%s/event0/device/capabilities/ev", sys_in.c_str()).c_str(),
+                    "120013\n");
+    write_text_file(ui::String::format("%s/event0/device/capabilities/key", sys_in.c_str()).c_str(),
+                    "0 10010000\n"); /* KEY_ENTER (28) + KEY_Q (16) in word 0 */
+    write_text_file(ui::String::format("%s/event1/device/name", sys_in.c_str()).c_str(),
+                    "ImExPS/2 Mouse\n");
+    write_text_file(ui::String::format("%s/event1/device/capabilities/ev", sys_in.c_str()).c_str(),
+                    "7\n");
+    write_text_file(ui::String::format("%s/event1/device/capabilities/rel", sys_in.c_str()).c_str(),
+                    "103\n");
+    write_text_file(mods.c_str(), "virtio_gpu 98304 1 - Live 0xffffffffc0000000\n");
+
+    settings::InputPaths ip;
+    ip.keymaps_dir = km_dir.c_str();
+    ip.fallback_keymaps_dir = "";
+    ip.sys_input_dir = sys_in.c_str();
+    ip.proc_modules_path = mods.c_str();
+    ip.loadkeys_bin = "/nonexistent";
+
+    ui::Vec<ui::String> kms = settings::scan_keymaps(ip);
+    assert(kms.size() == 2 && kms[0] == "latam" && kms[1] == "us");
+
+    settings::InputSettingsState st;
+    st.active_keymap = "latam";
+    st.repeat_rate_cps = 35;
+    st.repeat_delay_ms = 250;
+    ui::String err;
+    assert(settings::apply_keymap_and_repeat(st, &cfg, ip, false, &err));
+
+    settings::InputSettingsState loaded = settings::load_input_state(&cfg, ip);
+    assert(loaded.active_keymap == "latam" && loaded.repeat_rate_cps == 35 &&
+           loaded.repeat_delay_ms == 250);
+    ui::String km_file = read_whole_file(cfg.resolve_system_path("/etc/keymap").c_str());
+    assert(km_file == "latam\n");
+
+    ui::Vec<settings::InputDeviceInfo> devs = settings::collect_input_devices(ip);
+    assert(devs.size() == 2);
+    assert(devs[0].kind == settings::InputDeviceKind::Keyboard);
+    assert(devs[1].kind == settings::InputDeviceKind::Mouse);
+
+    ui::Vec<settings::KernelModuleInfo> ml = settings::collect_kernel_modules(ip);
+    assert(ml.size() == 1 && ml[0].name == "virtio_gpu" && ml[0].size_bytes == 98304);
+
+    printf("[PASS] test_input_backend\n");
+}
+
 } // namespace
 
 int main() {
@@ -1201,6 +1267,7 @@ int main() {
     test_personalization_and_display_backends();
     test_ui_kit_previews();
     test_network_backend();
+    test_input_backend();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }
