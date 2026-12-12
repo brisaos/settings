@@ -9,6 +9,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct wl_display;
+namespace ui {
+class Window;
+}
+
 namespace settings {
 
 enum class NavDot : uint8_t {
@@ -35,6 +40,8 @@ struct PageMeta {
 struct PageContext {
     ConfigStore *config = nullptr;
     ui::WidgetHost *host = nullptr;
+    struct wl_display *wl_display = nullptr;
+    ui::Window *window = nullptr;
     ui::Callback<void(const char *page_id, const char *setting_id)> navigate_to;
     ui::Callback<void(const char *msg, bool is_error, ui::Callback<void()> undo_cb)> show_toast;
     ui::Callback<void()> on_theme_changed;

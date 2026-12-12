@@ -2,6 +2,7 @@
 
 #include "a11y.hpp"
 #include "backend/auth.hpp"
+#include "backend/display.hpp"
 #include "backend/storage.hpp"
 #include "backend/sys_info.hpp"
 #include "font_manager.hpp"
@@ -23,25 +24,6 @@ namespace settings {
 
 namespace {
 
-struct AccentPreset {
-    const char *name_en;
-    const char *name_es;
-    gfx::Color color;
-};
-
-constexpr AccentPreset ACCENT_PRESETS[] = {
-    {"Brisa Blue", "Azul Brisa", gfx::Color::rgb(0, 103, 192)},
-    {"Ocean Teal", "Turquesa", gfx::Color::rgb(0, 131, 143)},
-    {"Emerald", "Esmeralda", gfx::Color::rgb(16, 124, 65)},
-    {"Amber", "Ámbar", gfx::Color::rgb(202, 80, 16)},
-    {"Crimson", "Carmesí", gfx::Color::rgb(196, 43, 28)},
-    {"Violet", "Violeta", gfx::Color::rgb(116, 77, 169)},
-    {"Indigo", "Índigo", gfx::Color::rgb(79, 107, 237)},
-    {"Slate", "Pizarra", gfx::Color::rgb(92, 107, 115)},
-};
-
-constexpr size_t ACCENT_PRESET_COUNT = sizeof(ACCENT_PRESETS) / sizeof(ACCENT_PRESETS[0]);
-
 const char *theme_label_localized(ui::ThemeMode m) {
     switch (m) {
     case ui::ThemeMode::Dark:
@@ -53,217 +35,6 @@ const char *theme_label_localized(ui::ThemeMode m) {
         return loc_str("Light", "Claro");
     }
 }
-
-/* Custom live miniature Fluent preview card showing active theme, accent, and WCAG contrast. */
-class AppearancePreviewCard : public ui::Widget {
-  public:
-    AppearancePreviewCard() = default;
-
-    ui::Size measure(ui::Size available) override {
-        measured_size_ = apply_constraints(ui::Size{available.w, 156});
-        return measured_size_;
-    }
-
-    void paint(ui::PaintContext &ctx) override {
-        const ui::ThemeTokens &th = ui::active_theme();
-        ctx.fill_rounded_rect(bounds_, th.radius_card, th.card_bg);
-        ctx.stroke_rounded_rect(bounds_, th.radius_card, th.border_width, th.ctrl_border);
-
-        /* Left miniature desktop preview window (230x124). */
-        int32_t pw = ui::min(236, ui::max(150, bounds_.w / 2 - 20));
-        int32_t ph = 124;
-        gfx::Rect desk{bounds_.x + 16, bounds_.y + (bounds_.h - ph) / 2, pw, ph};
-        gfx::Color wall = (th.mode == ui::ThemeMode::HighContrast)
-                              ? gfx::Color::rgb(0, 0, 0)
-                              : (th.mode == ui::ThemeMode::Dark
-                                     ? ui::adjust_lightness(th.accent, -0.34f)
-                                     : ui::adjust_lightness(th.accent, 0.34f));
-        ctx.fill_rounded_rect(desk, 8, wall);
-        /* Ambient bloom accent glow inside preview wallpaper. */
-        if (th.mode != ui::ThemeMode::HighContrast) {
-            ctx.fill_rounded_rect(gfx::Rect{desk.x + pw / 3, desk.y + 10, pw / 2, ph / 2}, 24,
-                                  gfx::Color::rgba(th.accent.r, th.accent.g, th.accent.b, 85));
-        }
-
-        /* Miniature Fluent window inside preview. */
-        gfx::Rect mw{desk.x + 18, desk.y + 14, ui::max(60, pw - 36), ph - 38};
-        ctx.fill_rounded_rect(mw, 6, th.card_bg);
-        ctx.stroke_rounded_rect(mw, 6, 1, th.ctrl_border_strong);
-        ctx.fill_rounded_rect(gfx::Rect{mw.x + 8, mw.y + 8, ui::min(72, mw.w - 24), 7}, 3,
-                              th.text_primary);
-        ctx.fill_rounded_rect(gfx::Rect{mw.x + 8, mw.y + 20, ui::min(110, mw.w - 24), 5}, 2,
-                              th.text_secondary);
-        /* Accent primary button & toggle pill inside mini window. */
-        ctx.fill_rounded_rect(gfx::Rect{mw.x + 8, mw.y + mw.h - 22, 46, 14}, 4, th.accent);
-        ctx.fill_rounded_rect(gfx::Rect{mw.x + 60, mw.y + mw.h - 22, 34, 14}, 4, th.ctrl_hover);
-
-        /* Miniature bottom taskbar strip. */
-        gfx::Rect tb{desk.x + 4, desk.y + desk.h - 18, desk.w - 8, 14};
-        ctx.fill_rounded_rect(tb, 4, th.flyout_bg);
-        int32_t mid = tb.x + tb.w / 2;
-        ctx.fill_rounded_rect(gfx::Rect{mid - 20, tb.y + 3, 8, 8}, 2, th.accent);
-        ctx.fill_rounded_rect(gfx::Rect{mid - 8, tb.y + 3, 8, 8}, 2, th.text_secondary);
-        ctx.fill_rounded_rect(gfx::Rect{mid + 4, tb.y + 3, 8, 8}, 2, th.text_secondary);
-        ctx.fill_rounded_rect(gfx::Rect{mid + 16, tb.y + 3, 8, 8}, 2, th.text_secondary);
-        ctx.stroke_rounded_rect(desk, 8, 1, th.ctrl_border);
-
-        /* Right-side live theme & WCAG contrast summary. */
-        int32_t rx = desk.x + desk.w + 20;
-        int32_t rw = ui::max(0, bounds_.x + bounds_.w - 16 - rx);
-        if (rw > 40 && ctx.push_clip(gfx::Rect{rx, bounds_.y + 12, rw, bounds_.h - 24})) {
-            const gfx::Font *ft = ui::fonts().get(ui::FontRole::SemiBold, 16u, ctx.scale_120());
-            const gfx::Font *fb = ui::fonts().get(ui::FontRole::Regular, 12u, ctx.scale_120());
-            const gfx::Font *fm = ui::fonts().get(ui::FontRole::Mono, 11u, ctx.scale_120());
-
-            int32_t y = bounds_.y + 22;
-            if (ft && ft->valid()) {
-                ui::String heading = ui::String::format(
-                    "%s · %s", loc_str("Live Preview", "Vista previa viva"),
-                    theme_label_localized(th.mode));
-                ctx.draw_text(*ft, rx, y, heading.c_str(), th.text_primary);
-                y += 26;
-            }
-            if (fb && fb->valid()) {
-                const char *sub = loc_str("Theme tokens and accent contrast update immediately.",
-                                          "Los tokens de tema y contraste se actualizan al instante.");
-                ctx.draw_text(*fb, rx, y, sub, th.text_secondary);
-                y += 24;
-            }
-            /* Accent hex + live WCAG 2.1 contrast badge. */
-            float cr = ui::contrast_ratio(th.accent, th.text_on_accent);
-            const char *grade = (cr >= 7.0f) ? "AAA" : ((cr >= 4.5f) ? "AA" : "Large");
-            ui::String hex = ConfigStore::format_hex_color(th.accent);
-            ui::String wcag = ui::String::format("%s  ·  WCAG %.1f:1 (%s)", hex.c_str(),
-                                                 static_cast<double>(cr), grade);
-
-            gfx::Rect chip{rx, y, ui::min(rw, 210), 26};
-            ctx.fill_rounded_rect(chip, 13, th.accent);
-            if (fm && fm->valid()) {
-                int32_t lh = ui::phys_to_logical(fm->line_height(), ctx.scale_120());
-                ctx.draw_text(*fm, chip.x + 12, chip.y + (chip.h - lh) / 2, wcag.c_str(),
-                              th.text_on_accent);
-            }
-            ctx.pop_clip();
-        }
-    }
-};
-
-/* Interactive Fluent accent swatch bar with checkmark indicator and keyboard navigation. */
-class AccentSwatchBar : public ui::Widget {
-  public:
-    AccentSwatchBar() : hovered_(-1), focused_idx_(0) {
-        focusable_ = true;
-        set_accessible_name("Accent color swatches");
-    }
-
-    ui::Callback<void(gfx::Color)> on_pick;
-
-    ui::Size measure(ui::Size available) override {
-        measured_size_ = apply_constraints(ui::Size{available.w, 46});
-        return measured_size_;
-    }
-
-    void paint(ui::PaintContext &ctx) override {
-        const ui::ThemeTokens &th = ui::active_theme();
-        int32_t sz = 30;
-        int32_t gap = 10;
-        int32_t x = bounds_.x + 2;
-        int32_t y = bounds_.y + (bounds_.h - sz) / 2;
-
-        for (size_t i = 0; i < ACCENT_PRESET_COUNT; i++) {
-            gfx::Rect r{x, y, sz, sz};
-            if (r.x + r.w > bounds_.x + bounds_.w) {
-                break;
-            }
-            gfx::Color c = ACCENT_PRESETS[i].color;
-            bool sel = (c.r == th.accent.r && c.g == th.accent.g && c.b == th.accent.b);
-            bool hov = (static_cast<int32_t>(i) == hovered_);
-            ctx.fill_rounded_rect(r, 15, c);
-            if (sel || hov) {
-                gfx::Rect ring{r.x - 3, r.y - 3, r.w + 6, r.h + 6};
-                ctx.stroke_rounded_rect(ring, 18, 2, sel ? th.text_primary : th.ctrl_border_strong);
-            }
-            if (sel) {
-                float lum = ui::relative_luminance(c);
-                gfx::Color chk = (lum > 0.35f) ? gfx::Color::rgb(16, 16, 16)
-                                               : gfx::Color::rgb(255, 255, 255);
-                ui::icons().draw(ctx, "check", r.x + 8, r.y + 8, 14, chk);
-            }
-            if (focus_visible_ && static_cast<int32_t>(i) == focused_idx_) {
-                ui::draw_focus_indicator(ctx, gfx::Rect{r.x - 3, r.y - 3, r.w + 6, r.h + 6}, 18);
-            }
-            x += sz + gap;
-        }
-    }
-
-    bool on_pointer(const ui::PointerEvent &ev) override {
-        int32_t idx = index_at(ev.x, ev.y);
-        if (ev.kind == ui::PointerEventKind::Motion || ev.kind == ui::PointerEventKind::Enter) {
-            if (idx != hovered_) {
-                hovered_ = idx;
-                invalidate();
-            }
-            return false;
-        }
-        if (ev.kind == ui::PointerEventKind::Down && ev.button == ui::MouseButton::Left && idx >= 0) {
-            focused_idx_ = idx;
-            if (on_pick) {
-                on_pick(ACCENT_PRESETS[static_cast<size_t>(idx)].color);
-            }
-            return true;
-        }
-        return false;
-    }
-
-    bool on_key(const ui::KeyEvent &ev) override {
-        if (ev.kind != ui::KeyEventKind::Down) {
-            return false;
-        }
-        int32_t n = static_cast<int32_t>(ACCENT_PRESET_COUNT);
-        if (ev.keycode == KEY_RIGHT) {
-            focused_idx_ = (focused_idx_ + 1) % n;
-            invalidate();
-            return true;
-        }
-        if (ev.keycode == KEY_LEFT) {
-            focused_idx_ = (focused_idx_ - 1 + n) % n;
-            invalidate();
-            return true;
-        }
-        if (ev.keycode == KEY_ENTER || ev.keycode == KEY_SPACE) {
-            if (on_pick) {
-                on_pick(ACCENT_PRESETS[static_cast<size_t>(focused_idx_)].color);
-            }
-            return true;
-        }
-        return false;
-    }
-
-    void on_hover_changed(bool hovered) override {
-        if (!hovered) {
-            hovered_ = -1;
-            invalidate();
-        }
-    }
-
-  private:
-    int32_t index_at(int32_t px, int32_t py) const {
-        int32_t sz = 30;
-        int32_t gap = 10;
-        int32_t x = bounds_.x + 2;
-        int32_t y = bounds_.y + (bounds_.h - sz) / 2;
-        for (size_t i = 0; i < ACCENT_PRESET_COUNT; i++) {
-            if (px >= x && py >= y && px < x + sz && py < y + sz) {
-                return static_cast<int32_t>(i);
-            }
-            x += sz + gap;
-        }
-        return -1;
-    }
-
-    int32_t hovered_;
-    int32_t focused_idx_;
-};
 
 /* Live typography sample preview card reacting immediately to ui::a11y().set_text_scale(). */
 class TypographyPreviewCard : public ui::Widget {
@@ -401,6 +172,12 @@ class HomePage : public SettingsPage {
         };
         col->add_child(row_pers_);
 
+        row_display_ = new ActionRow("desktop", "", "");
+        row_display_->on_click = [this]() {
+            if (ctx_ && ctx_->navigate_to) ctx_->navigate_to("display", "");
+        };
+        col->add_child(row_display_);
+
         row_lang_ = new ActionRow("globe", "", "");
         row_lang_->on_click = [this]() {
             if (ctx_ && ctx_->navigate_to) ctx_->navigate_to("time_lang", "");
@@ -462,6 +239,11 @@ class HomePage : public SettingsPage {
             row_pers_->set_value_text(theme_label_localized(ui::active_theme_mode()),
                                       PillTone::Accent);
         }
+        if (row_display_) {
+            BacklightState bl = collect_backlight_state(ctx_ ? ctx_->config : nullptr);
+            ui::String br = ui::String::format("%d%%", bl.percent);
+            row_display_->set_value_text(br.c_str(), PillTone::Neutral);
+        }
         if (row_lang_) {
             row_lang_->set_value_text(is_spanish_locale() ? "Español" : "English",
                                       PillTone::Neutral);
@@ -509,8 +291,13 @@ class HomePage : public SettingsPage {
                     "Tema WCAG AAA negro puro con bordes destacados"));
         sec_explore_->set_title(loc_str("Explore Settings", "Explorar configuración"));
         row_pers_->set_title(loc_str("Personalization", "Personalización"));
-        row_pers_->set_subtitle(loc_str("Theme mode, Fluent accent color, and contrast check",
-                                        "Modo de tema, color de acento y contraste WCAG"));
+        row_pers_->set_subtitle(
+            loc_str("Live desktop preview, theme, accent colors, and wallpapers",
+                    "Vista previa, tema, colores de acento y fondos de pantalla"));
+        row_display_->set_title(loc_str("Display", "Pantalla"));
+        row_display_->set_subtitle(
+            loc_str("Connected monitors, HiDPI scaling, and screen brightness",
+                    "Monitores conectados, escala HiDPI y brillo de pantalla"));
         row_lang_->set_title(loc_str("Time & Language", "Hora e idioma"));
         row_lang_->set_subtitle(
             loc_str("Interface language (English / Spanish) and system clock",
@@ -587,6 +374,7 @@ class HomePage : public SettingsPage {
     ui::ToggleSwitch *hc_sw_ = nullptr;
     SectionHeader *sec_explore_ = nullptr;
     ActionRow *row_pers_ = nullptr;
+    ActionRow *row_display_ = nullptr;
     ActionRow *row_lang_ = nullptr;
     ActionRow *row_a11y_ = nullptr;
     ActionRow *row_sys_ = nullptr;
@@ -594,249 +382,7 @@ class HomePage : public SettingsPage {
     ActionRow *row_lock_ = nullptr;
 };
 
-/* ---------------- 2. PersonalizationPage ---------------- */
-
-class PersonalizationPage : public SettingsPage {
-  public:
-    PageMeta meta() const override {
-        PageMeta m;
-        m.id = "personalization";
-        m.icon = "star";
-        m.title_en = "Personalization";
-        m.title_es = "Personalización";
-        m.subtitle_en = "Theme mode, accent colors, and Fluent surfaces";
-        m.subtitle_es = "Modo de tema, colores de acento y superficies Fluent";
-        m.order = 40;
-        return m;
-    }
-
-    ui::Widget *build_view(PageContext &ctx) override {
-        ctx_ = &ctx;
-        auto *col = new ui::Column();
-        col->set_gap(10);
-        col->set_cross_align(ui::Align::Stretch);
-
-        preview_ = new AppearancePreviewCard();
-        col->add_child(preview_);
-
-        sec_theme_ = new SectionHeader(loc_str("Theme & Colors", "Tema y colores"));
-        col->add_child(sec_theme_);
-
-        theme_card_ = new SettingCard("moon", "", "");
-        theme_combo_ = new ui::ComboBox();
-        theme_combo_->set_fixed_width(168);
-        theme_combo_->on_change = [this](int32_t idx) {
-            if (suppress_) return;
-            ui::ThemeMode prev = ui::active_theme_mode();
-            ui::ThemeMode next = (idx == 1)
-                                     ? ui::ThemeMode::Dark
-                                     : (idx == 2 ? ui::ThemeMode::HighContrast
-                                                 : ui::ThemeMode::Light);
-            apply_theme(prev, next);
-        };
-        theme_card_->set_trailing(theme_combo_);
-        col->add_child(theme_card_);
-
-        accent_exp_ = new ExpanderCard("star", "", "");
-        accent_exp_->set_expanded(true);
-        swatches_ = new AccentSwatchBar();
-        swatches_->on_pick = [this](gfx::Color c) { apply_accent(c); };
-        accent_exp_->body()->add_child(swatches_);
-
-        auto *hex_row = new ui::Row();
-        hex_row->set_gap(8);
-        hex_row->set_cross_align(ui::Align::Center);
-        hex_box_ = new ui::TextBox("#0067c0", false);
-        hex_box_->set_fixed_width(120);
-        hex_box_->on_submit = [this](const ui::String &) { apply_hex_input(); };
-        hex_apply_btn_ = new ui::Button(loc_str("Apply", "Aplicar"), ui::ButtonVariant::Accent);
-        hex_apply_btn_->on_click = [this]() { apply_hex_input(); };
-        hex_row->add_child(hex_box_);
-        hex_row->add_child(hex_apply_btn_);
-        accent_exp_->body()->add_child(hex_row);
-        col->add_child(accent_exp_);
-
-        refresh_locale();
-        on_refresh();
-        return col;
-    }
-
-    void on_enter() override { on_refresh(); }
-
-    void on_refresh() override {
-        if (!theme_combo_) return;
-        suppress_ = true;
-        ui::ThemeMode m = ui::active_theme_mode();
-        theme_combo_->set_selected_index(
-            m == ui::ThemeMode::Dark ? 1 : (m == ui::ThemeMode::HighContrast ? 2 : 0));
-        ui::String hex = ConfigStore::format_hex_color(ui::active_theme().accent);
-        if (hex_box_) hex_box_->set_text(hex.c_str());
-        if (accent_exp_) accent_exp_->set_summary_pill(hex.c_str(), PillTone::Accent);
-        suppress_ = false;
-        if (preview_) preview_->invalidate();
-    }
-
-    void register_search(SearchIndex &index) const override {
-        {
-            SearchItem it;
-            it.setting_id = "appearance.theme";
-            it.page_id = "personalization";
-            it.icon = "moon";
-            it.title_en = "Theme Mode";
-            it.title_es = "Modo de tema";
-            it.desc_en = "Switch between Light, Dark, and High Contrast modes";
-            it.desc_es = "Cambiar entre Claro, Oscuro y Alto contraste";
-            it.category_en = "Personalization";
-            it.category_es = "Personalización";
-            it.keywords = "light dark hc high contrast theme claro oscuro mica apariencia";
-            it.value_provider = []() {
-                return ui::String(theme_label_localized(ui::active_theme_mode()));
-            };
-            index.add(ui::move(it));
-        }
-        {
-            SearchItem it;
-            it.setting_id = "appearance.accent";
-            it.page_id = "personalization";
-            it.icon = "star";
-            it.title_en = "Accent Color";
-            it.title_es = "Color de acento";
-            it.desc_en = "Pick a Fluent accent preset or custom #RRGGBB hex with WCAG contrast";
-            it.desc_es = "Elegí un color Fluent o código #RRGGBB con contraste WCAG";
-            it.category_en = "Personalization";
-            it.category_es = "Personalización";
-            it.keywords = "accent color colour hex rgb swatch wcag acento colores";
-            it.value_provider = []() {
-                return ConfigStore::format_hex_color(ui::active_theme().accent);
-            };
-            index.add(ui::move(it));
-        }
-    }
-
-    ui::Widget *find_setting_widget(const char *setting_id) override {
-        if (!setting_id) return nullptr;
-        if (strcmp(setting_id, "appearance.theme") == 0) return theme_card_;
-        if (strcmp(setting_id, "appearance.accent") == 0) return accent_exp_;
-        return nullptr;
-    }
-
-    void set_setting_highlight(const char *setting_id, float strength) override {
-        if (!setting_id) return;
-        if (strcmp(setting_id, "appearance.theme") == 0 && theme_card_) {
-            theme_card_->set_highlight(strength);
-        } else if (strcmp(setting_id, "appearance.accent") == 0 && accent_exp_) {
-            accent_exp_->set_highlight(strength);
-        }
-    }
-
-    void refresh_locale() override {
-        if (!sec_theme_) return;
-        sec_theme_->set_title(loc_str("Theme & Colors", "Tema y colores"));
-        theme_card_->set_title(loc_str("Theme Mode", "Modo de tema"));
-        theme_card_->set_subtitle(
-            loc_str("Choose Light, Dark, or WCAG AAA High Contrast",
-                    "Elegí Claro, Oscuro o Alto contraste WCAG AAA"));
-        suppress_ = true;
-        theme_combo_->clear_items();
-        theme_combo_->add_item(loc_str("Light", "Claro"));
-        theme_combo_->add_item(loc_str("Dark", "Oscuro"));
-        theme_combo_->add_item(loc_str("High Contrast", "Alto contraste"));
-        suppress_ = false;
-
-        accent_exp_->set_title(loc_str("Accent Color", "Color de acento"));
-        accent_exp_->set_subtitle(
-            loc_str("Curated Fluent swatches or custom hex color",
-                    "Paleta Fluent curada o color hexadecimal personalizado"));
-        if (hex_apply_btn_) hex_apply_btn_->set_label(loc_str("Apply", "Aplicar"));
-        on_refresh();
-    }
-
-  private:
-    void apply_theme(ui::ThemeMode prev, ui::ThemeMode next) {
-        if (next == ui::ThemeMode::HighContrast) {
-            ui::a11y().set_high_contrast(true);
-        } else {
-            ui::a11y().set_high_contrast(false);
-            ui::set_theme(next);
-        }
-        if (ctx_ && ctx_->config) {
-            ctx_->config->set_string("appearance.theme", ConfigStore::theme_mode_name(next));
-            ctx_->config->save();
-        }
-        if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
-        if (ctx_ && ctx_->show_toast) {
-            ui::String msg = ui::String::format("%s: %s", loc_str("Theme set to", "Tema aplicado"),
-                                                theme_label_localized(next));
-            ctx_->show_toast(msg.c_str(), false, [this, prev]() {
-                if (prev == ui::ThemeMode::HighContrast) {
-                    ui::a11y().set_high_contrast(true);
-                } else {
-                    ui::a11y().set_high_contrast(false);
-                    ui::set_theme(prev);
-                }
-                if (ctx_ && ctx_->config) {
-                    ctx_->config->set_string("appearance.theme", ConfigStore::theme_mode_name(prev));
-                    ctx_->config->save();
-                }
-                if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
-            });
-        }
-    }
-
-    void apply_accent(gfx::Color next) {
-        gfx::Color prev = ui::active_theme().accent;
-        ui::set_accent_color(next);
-        if (ctx_ && ctx_->config) {
-            ctx_->config->set_color("appearance.accent", next);
-            ctx_->config->save();
-        }
-        on_refresh();
-        if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
-        if (ctx_ && ctx_->show_toast) {
-            ui::String hex = ConfigStore::format_hex_color(next);
-            ui::String msg = ui::String::format("%s %s",
-                                                loc_str("Accent color updated to",
-                                                        "Color de acento cambiado a"),
-                                                hex.c_str());
-            ctx_->show_toast(msg.c_str(), false, [this, prev]() {
-                ui::set_accent_color(prev);
-                if (ctx_ && ctx_->config) {
-                    ctx_->config->set_color("appearance.accent", prev);
-                    ctx_->config->save();
-                }
-                on_refresh();
-                if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
-            });
-        }
-    }
-
-    void apply_hex_input() {
-        if (!hex_box_) return;
-        gfx::Color c;
-        if (!ConfigStore::parse_hex_color(hex_box_->text().c_str(), &c)) {
-            if (ctx_ && ctx_->show_toast) {
-                ctx_->show_toast(
-                    loc_str("Invalid hex color (use #RRGGBB)", "Color inválido (usá #RRGGBB)"),
-                    true, nullptr);
-            }
-            return;
-        }
-        apply_accent(c);
-    }
-
-    PageContext *ctx_ = nullptr;
-    bool suppress_ = false;
-    AppearancePreviewCard *preview_ = nullptr;
-    SectionHeader *sec_theme_ = nullptr;
-    SettingCard *theme_card_ = nullptr;
-    ui::ComboBox *theme_combo_ = nullptr;
-    ExpanderCard *accent_exp_ = nullptr;
-    AccentSwatchBar *swatches_ = nullptr;
-    ui::TextBox *hex_box_ = nullptr;
-    ui::Button *hex_apply_btn_ = nullptr;
-};
-
-/* ---------------- 4. TimeLangPage ---------------- */
+/* ---------------- 2. TimeLangPage ---------------- */
 
 class TimeLangPage : public SettingsPage {
   public:
@@ -1330,7 +876,6 @@ class AccessibilityPage : public SettingsPage {
 
 void register_stage1_pages(PageRegistry &registry) {
     registry.register_page(new HomePage());
-    registry.register_page(new PersonalizationPage());
     registry.register_page(new TimeLangPage());
     registry.register_page(new AccessibilityPage());
 }

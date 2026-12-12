@@ -4,6 +4,7 @@
 #include "i18n_local.hpp"
 #include "pages/core_pages.hpp"
 #include "pages/stage2_pages.hpp"
+#include "pages/stage3_pages.hpp"
 #include "theme.hpp"
 
 #include <linux/input-event-codes.h>
@@ -114,6 +115,7 @@ void SettingsApp::init(ui::EventLoop *loop, const char *initial_page) {
     /* Register modular pages (sorted by PageMeta::order). */
     register_stage1_pages(registry_);
     register_stage2_pages(registry_);
+    register_stage3_pages(registry_);
     registry_.rebuild_search_index(search_index_);
     for (size_t i = 0; i < registry_.count(); i++) {
         page_views_.push_back(nullptr);

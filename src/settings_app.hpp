@@ -80,6 +80,10 @@ class SettingsApp {
     void sync_sidebar();
 
     void set_animations_enabled(bool enabled);
+    void set_wayland_context(struct wl_display *dpy, ui::Window *win) {
+        page_ctx_.wl_display = dpy;
+        page_ctx_.window = win;
+    }
 
     ui::Callback<void()> on_request_quit;
 

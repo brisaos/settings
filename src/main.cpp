@@ -190,6 +190,7 @@ int main(int argc, char **argv) {
         win->set_maximized(true);
     }
 
+    sapp.set_wayland_context(app.wl_display(), win);
     sapp.init(&app.loop(), opts.page);
     sapp.host().attach_window(win);
     sapp.on_request_quit = [&app]() { app.quit(0); };

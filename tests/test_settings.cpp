@@ -496,14 +496,14 @@ void test_settings_app_end_to_end_and_hidpi() {
     sapp.handle_resize(960, 640);
 
     /* Verify deterministic page registration order & populated SearchIndex. */
-    assert(sapp.registry().count() == 6);
+    assert(sapp.registry().count() == 7);
     assert(strcmp(sapp.registry().at(0)->meta().id, "home") == 0);
     assert(strcmp(sapp.registry().at(1)->meta().id, "system") == 0);
-    assert(strcmp(sapp.registry().at(2)->meta().id, "personalization") == 0);
-    assert(strcmp(sapp.registry().at(3)->meta().id, "time_lang") == 0);
-    assert(strcmp(sapp.registry().at(4)->meta().id, "accessibility") == 0);
-    assert(strcmp(sapp.registry().at(5)->meta().id, "lock") == 0);
-    assert(strcmp(sapp.registry().at(4)->meta().id, "accessibility") == 0);
+    assert(strcmp(sapp.registry().at(2)->meta().id, "display") == 0);
+    assert(strcmp(sapp.registry().at(3)->meta().id, "personalization") == 0);
+    assert(strcmp(sapp.registry().at(4)->meta().id, "time_lang") == 0);
+    assert(strcmp(sapp.registry().at(5)->meta().id, "accessibility") == 0);
+    assert(strcmp(sapp.registry().at(6)->meta().id, "lock") == 0);
     assert(sapp.search_index().count() >= 10);
     assert(strcmp(sapp.registry().current_page_id(), "home") == 0);
 
@@ -545,26 +545,38 @@ void test_settings_app_end_to_end_and_hidpi() {
     assert(sapp.handle_global_key(alt_right));
     assert(strcmp(sapp.registry().current_page_id(), "personalization") == 0);
 
-    /* Ctrl+5 jumps directly to Accessibility; Ctrl+6 jumps to Lock Screen; Ctrl+R shows toast. */
-    ui::KeyEvent ctrl_5;
-    ctrl_5.kind = ui::KeyEventKind::Down;
-    ctrl_5.keycode = KEY_5;
-    ctrl_5.modifiers = ui::MOD_CTRL;
-    assert(sapp.handle_global_key(ctrl_5));
-    assert(strcmp(sapp.registry().current_page_id(), "accessibility") == 0);
+    /* Ctrl+3 jumps to Display; Ctrl+6 jumps to Accessibility; Ctrl+7 jumps to Lock Screen. */
+    ui::KeyEvent ctrl_3;
+    ctrl_3.kind = ui::KeyEventKind::Down;
+    ctrl_3.keycode = KEY_3;
+    ctrl_3.modifiers = ui::MOD_CTRL;
+    assert(sapp.handle_global_key(ctrl_3));
+    assert(strcmp(sapp.registry().current_page_id(), "display") == 0);
 
-    ui::KeyEvent ctrl_6 = ctrl_5;
+    ui::KeyEvent ctrl_6 = ctrl_3;
     ctrl_6.keycode = KEY_6;
     assert(sapp.handle_global_key(ctrl_6));
+    assert(strcmp(sapp.registry().current_page_id(), "accessibility") == 0);
+
+    ui::KeyEvent ctrl_7 = ctrl_3;
+    ctrl_7.keycode = KEY_7;
+    assert(sapp.handle_global_key(ctrl_7));
     assert(strcmp(sapp.registry().current_page_id(), "lock") == 0);
 
-    /* Search jump into Stage 2 sections (system.storage & lock.profile). */
+    /* Search jump into Stage 2/3 sections (system.storage & appearance.wallpaper). */
     sapp.open_search();
     sapp.search_palette()->set_query("almacenamiento");
     assert(sapp.search_palette()->result_count() >= 1);
     assert(sapp.host().dispatch_key(enter));
     assert(strcmp(sapp.registry().current_page_id(), "system") == 0);
     assert(strcmp(sapp.registry().current_setting_id(), "system.storage") == 0);
+
+    sapp.open_search();
+    sapp.search_palette()->set_query("wallpaper");
+    assert(sapp.search_palette()->result_count() >= 1);
+    assert(sapp.host().dispatch_key(enter));
+    assert(strcmp(sapp.registry().current_page_id(), "personalization") == 0);
+    assert(strcmp(sapp.registry().current_setting_id(), "appearance.wallpaper") == 0);
 
     ui::KeyEvent ctrl_r;
     ctrl_r.kind = ui::KeyEventKind::Down;
@@ -637,7 +649,7 @@ void test_settings_app_end_to_end_and_hidpi() {
     /* Open and close Lock Screen modal configure dialog cleanly in sandbox mode. */
     assert(sapp.navigate_to("lock"));
     sapp.handle_resize(960, 640);
-    ui::Widget *lock_card = sapp.registry().at(5)->find_setting_widget("lock.profile");
+    ui::Widget *lock_card = sapp.registry().at(6)->find_setting_widget("lock.profile");
     assert(lock_card != nullptr);
     ui::Button *cfg_btn = nullptr;
     for (size_t c = 0; c < lock_card->children().size(); c++) {
@@ -685,6 +697,7 @@ void test_settings_app_end_to_end_and_hidpi() {
             stack.pop_back();
             if (!w || !w->visible()) continue;
             if (w->children().empty() && w->focusable() && w->bounds().x > 600 &&
+                w->bounds().y >= 60 && w->bounds().y + w->bounds().h <= 630 &&
                 w->bounds().h >= 24 && w->bounds().h <= 44 && w->bounds().w >= 100) {
                 return static_cast<ui::ComboBox *>(w);
             }

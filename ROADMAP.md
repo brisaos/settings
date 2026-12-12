@@ -35,9 +35,9 @@ Native modular system settings application for **BrisaOS** (Roadmap task **11.3*
 - [x] **2.4** Full **Home**, **System**, and **Lock Screen** pages with Copy Specs, Hostname rename, Storage bars, Services inspector, and Lock password dialog.
 
 ### Stage 3 — Personalization, Display & Live Visual Previews
-- [ ] **3.1** `personalization` & `display` backends: wallpaper scanner (`/usr/share/wallpapers/`), theme/accent/wallpaper mode persistence, live Wayland `wl_output` v4 + `zxdg_output_manager_v1` v3 monitor discovery, `/sys/class/backlight` + `display.conf` brightness.
-- [ ] **3.2** Rich preview widgets (`src/ui_kit/previews.*`): `DesktopPreviewCard` (live miniature desktop), `AccentSwatchGrid` (with WCAG AA/AAA contrast readout), `WallpaperGallery`, and `MonitorMapWidget`.
-- [ ] **3.3** Full **Personalization** and **Display** pages.
+- [x] **3.1** `personalization` & `display` backends: wallpaper scanner (`/usr/share/wallpapers/`), theme/accent/wallpaper mode persistence, live Wayland `wl_output` v4 + `zxdg_output_manager_v1` v3 monitor discovery, `/sys/class/backlight` + `display.conf` brightness.
+- [x] **3.2** Rich preview widgets (`src/ui_kit/previews.*`): `DesktopPreviewCard` (live miniature desktop), `AccentSwatchGrid` (with WCAG AA/AAA contrast readout), `WallpaperGallery`, and `MonitorMapWidget`.
+- [x] **3.3** Full **Personalization** and **Display** pages.
 
 ### Stage 4 — Network & Firewall, Devices & Input, Apps & Notifications, Time & Language, Accessibility
 - [ ] **4.1** `network` backend & **Network & Firewall** page: `/run/net/ctl`, leases, `/etc/resolv.conf`, `/etc/hosts`, `fwctl` policies + live counters, 1-click Ping/DNS diagnostics.
