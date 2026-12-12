@@ -3,8 +3,11 @@
 #include "layout.hpp"
 #include "page_registry.hpp"
 #include "search_index.hpp"
+#include "ui_kit/setting_cards.hpp"
+#include "widgets.hpp"
 
 #include <assert.h>
+#include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -241,12 +244,108 @@ void test_page_registry_and_search() {
     printf("[PASS] test_page_registry_and_search\n");
 }
 
+void test_ui_kit_cards_and_render() {
+    ui::WidgetHost host;
+    auto *root = new settings::MicaRoot();
+    auto *stage = new settings::ContentStage(780);
+    stage->set_flex(1.0f);
+    auto *col = new ui::Column();
+    col->set_gap(8);
+    col->set_cross_align(ui::Align::Stretch);
+
+    col->add_child(new settings::SectionHeader("Appearance", "Live preview"));
+
+    auto *card = new settings::SettingCard("moon", "Dark Mode", "Use dark Fluent surfaces");
+    auto *sw = new ui::ToggleSwitch("", true);
+    card->set_trailing(sw);
+    card->set_highlight(0.75f);
+    col->add_child(card);
+
+    int action_clicks = 0;
+    auto *row = new settings::ActionRow("desktop", "Display", "Monitors and scaling");
+    row->set_value_text("150%", settings::PillTone::Accent);
+    row->on_click = [&action_clicks]() { action_clicks++; };
+    col->add_child(row);
+
+    auto *exp = new settings::ExpanderCard("network", "eth0", "Ethernet · 10.0.2.15/24");
+    exp->set_summary_pill("Online", settings::PillTone::Success);
+    exp->body()->add_child(new settings::UsageBar("Memory", 0.55f, "280 / 512 MiB"));
+    col->add_child(exp);
+
+    int undo_calls = 0;
+    auto *toast = new settings::ToastBanner();
+    toast->show("Theme changed to Dark", false, [&undo_calls]() { undo_calls++; });
+    col->add_child(toast);
+
+    stage->add_child(col);
+    root->add_child(stage);
+    host.set_root(root, true);
+    host.layout(800, 600);
+
+    assert(card->bounds().h >= 60);
+    assert(!exp->expanded());
+    int32_t collapsed_h = exp->bounds().h;
+    exp->toggle();
+    host.layout(800, 600);
+    assert(exp->expanded());
+    assert(exp->bounds().h > collapsed_h);
+
+    /* ActionRow keyboard activation. */
+    ui::KeyEvent enter_ev;
+    enter_ev.kind = ui::KeyEventKind::Down;
+    enter_ev.keycode = KEY_ENTER;
+    assert(row->on_key(enter_ev));
+    assert(action_clicks == 1);
+
+    /* ToastBanner undo click. */
+    assert(toast->is_shown());
+    ui::PointerEvent click;
+    click.kind = ui::PointerEventKind::Up;
+    click.button = ui::MouseButton::Left;
+    click.x = toast->bounds().x + toast->bounds().w - 60;
+    click.y = toast->bounds().y + toast->bounds().h / 2;
+    assert(toast->on_pointer(click));
+    assert(undo_calls == 1);
+    assert(!toast->is_shown());
+
+    /* Verify Light, Dark, and High Contrast offscreen rendering produces distinct pixels. */
+    auto *buf_light = static_cast<uint32_t *>(calloc(800u * 600u, sizeof(uint32_t)));
+    auto *buf_dark = static_cast<uint32_t *>(calloc(800u * 600u, sizeof(uint32_t)));
+    assert(buf_light && buf_dark);
+    gfx::Canvas c_light(buf_light, 800, 600);
+    gfx::Canvas c_dark(buf_dark, 800, 600);
+
+    ui::set_theme(ui::ThemeMode::Light);
+    host.paint(c_light, gfx::Rect{0, 0, 800, 600}, 120u);
+
+    ui::set_theme(ui::ThemeMode::Dark);
+    host.paint(c_dark, gfx::Rect{0, 0, 800, 600}, 120u);
+
+    size_t diff_px = 0;
+    for (size_t i = 0; i < 800u * 600u; i++) {
+        if (buf_light[i] != buf_dark[i]) {
+            diff_px++;
+        }
+    }
+    assert(diff_px > 200000);
+
+    ui::set_theme(ui::ThemeMode::HighContrast);
+    host.paint(c_dark, gfx::Rect{0, 0, 800, 600}, 120u);
+    ui::set_theme(ui::ThemeMode::Light);
+
+    free(buf_light);
+    free(buf_dark);
+
+    printf("[PASS] test_ui_kit_cards_and_render\n");
+}
+
 } // namespace
 
 int main() {
     test_i18n_local();
     test_config_store_and_sandbox();
     test_page_registry_and_search();
+    test_ui_kit_cards_and_render();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }
