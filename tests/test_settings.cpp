@@ -615,6 +615,70 @@ void test_settings_app_end_to_end_and_hidpi() {
 
     free(buf_a);
     free(buf_b);
+
+    /* Partial-damage hover regression: hovering ComboBox or ExpanderCard must keep it visible. */
+    assert(sapp.navigate_to("personalization"));
+    sapp.handle_resize(960, 640);
+    auto *fb_hover = static_cast<uint32_t *>(calloc(960u * 640u, sizeof(uint32_t)));
+    assert(fb_hover != nullptr);
+    gfx::Canvas c_hover(fb_hover, 960, 640);
+
+    auto find_theme_combo = [](ui::Widget *root_w) -> ui::ComboBox * {
+        ui::Vec<ui::Widget *> stack;
+        stack.push_back(root_w);
+        while (!stack.empty()) {
+            ui::Widget *w = stack.back();
+            stack.pop_back();
+            if (!w || !w->visible()) continue;
+            if (w->children().empty() && w->focusable() && w->bounds().x > 600 &&
+                w->bounds().h >= 24 && w->bounds().h <= 44 && w->bounds().w >= 100) {
+                return static_cast<ui::ComboBox *>(w);
+            }
+            const ui::Vec<ui::Widget *> &ch = w->children();
+            for (size_t idx = 0; idx < ch.size(); idx++) {
+                stack.push_back(ch[idx]);
+            }
+        }
+        return nullptr;
+    };
+
+    for (int m = 0; m < 2; m++) {
+        ui::set_theme(m == 0 ? ui::ThemeMode::Light : ui::ThemeMode::Dark);
+        sapp.notify_theme_changed();
+        sapp.host().paint(c_hover, gfx::Rect{0, 0, 960, 640}, 120u);
+        sapp.host().clear_damage();
+
+        ui::ComboBox *combo = find_theme_combo(sapp.host().root());
+        assert(combo != nullptr);
+        gfx::Rect cb = combo->bounds();
+
+        ui::PointerEvent mv;
+        mv.kind = ui::PointerEventKind::Motion;
+        mv.x = cb.x + cb.w / 2;
+        mv.y = cb.y + cb.h / 2;
+        sapp.host().dispatch_pointer(mv);
+        assert(combo->hovered());
+        gfx::Rect dmg = sapp.host().damage().bounding_rect(gfx::Rect{0, 0, 960, 640});
+        assert(!dmg.empty());
+        sapp.host().paint(c_hover, dmg, 120u);
+        sapp.host().clear_damage();
+
+        uint32_t corner = fb_hover[cb.y * 960 + cb.x];
+        int non_corner = 0;
+        for (int32_t y = cb.y; y < cb.y + cb.h; y++) {
+            for (int32_t x = cb.x; x < cb.x + cb.w; x++) {
+                if (fb_hover[y * 960 + x] != corner) non_corner++;
+            }
+        }
+        assert(non_corner > 1000);
+
+        ui::PointerEvent leave;
+        leave.kind = ui::PointerEventKind::Leave;
+        sapp.host().dispatch_pointer(leave);
+        sapp.host().clear_damage();
+    }
+    free(fb_hover);
+
     sapp.shutdown();
     settings::set_settings_locale("en");
     ui::set_theme(ui::ThemeMode::Light);
