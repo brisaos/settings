@@ -1,5 +1,6 @@
 #include "pages/stage4_pages.hpp"
 
+#include "backend/apps_notify.hpp"
 #include "backend/input.hpp"
 #include "backend/network.hpp"
 #include "backend/storage.hpp"
@@ -714,11 +715,290 @@ class DevicesInputPage : public SettingsPage {
     ExpanderCard *modules_exp_ = nullptr;
 };
 
+/* ---------------- 3. AppsNotifyPage ---------------- */
+
+class AppsNotifyPage : public SettingsPage {
+  public:
+    PageMeta meta() const override {
+        PageMeta m;
+        m.id = "apps";
+        m.icon = "apps";
+        m.title_en = "Apps & Notifications";
+        m.title_es = "Aplicaciones y notificaciones";
+        m.subtitle_en = "Installed .app descriptors, taskbar pins, associations, and alerts";
+        m.subtitle_es = "Apps instaladas, pines en barra, asociaciones y notificaciones";
+        m.order = 50;
+        return m;
+    }
+
+    ui::Widget *build_view(PageContext &ctx) override {
+        ctx_ = &ctx;
+        auto *col = new ui::Column();
+        col->set_gap(10);
+        col->set_cross_align(ui::Align::Stretch);
+
+        sec_notify_ = new SectionHeader("");
+        col->add_child(sec_notify_);
+
+        dnd_card_ = new SettingCard("bell", "", "");
+        dnd_sw_ = new ui::ToggleSwitch("", false);
+        dnd_sw_->on_change = [this](bool on) {
+            if (suppress_) return;
+            set_dnd_enabled(on, ctx_ ? ctx_->config : nullptr);
+            if (ctx_ && ctx_->show_toast) {
+                ctx_->show_toast(on ? loc_str("Do Not Disturb enabled", "No molestar activado")
+                                    : loc_str("Do Not Disturb disabled", "No molestar desactivado"),
+                                 false, nullptr);
+            }
+        };
+        dnd_card_->set_trailing(dnd_sw_);
+        col->add_child(dnd_card_);
+
+        notify_ctl_card_ = new SettingCard("bell", "", "");
+        auto *ctl_row = new ui::Row();
+        ctl_row->set_gap(6);
+        ctl_row->set_cross_align(ui::Align::Center);
+        notify_pill_ = new StatusPill("", PillTone::Neutral, true, false);
+        test_toast_btn_ = new ui::Button("", ui::ButtonVariant::Accent);
+        test_toast_btn_->on_click = [this]() {
+            ui::String resp;
+            bool ok = send_test_notification(
+                loc_str("Brisa Settings", "Configuración de Brisa"),
+                loc_str("Test desktop notification from Apps & Notifications",
+                        "Notificación de prueba desde Configuración"),
+                AppsNotifyPaths(), &resp);
+            on_refresh();
+            if (ctx_ && ctx_->show_toast) {
+                ctx_->show_toast(ok ? loc_str("Notification sent to desktop",
+                                              "Notificación enviada al escritorio")
+                                    : loc_str("notify.sock offline (desktop-shell inactive)",
+                                              "notify.sock sin conexión (desktop-shell inactivo)"),
+                                 !ok, nullptr);
+            }
+        };
+        clear_notify_btn_ = new ui::Button("", ui::ButtonVariant::Standard);
+        clear_notify_btn_->on_click = [this]() {
+            ui::String resp;
+            bool ok = clear_desktop_notifications(AppsNotifyPaths(), &resp);
+            on_refresh();
+            if (ctx_ && ctx_->show_toast) {
+                ctx_->show_toast(ok ? loc_str("Cleared desktop notifications",
+                                              "Notificaciones limpiadas")
+                                    : loc_str("notify.sock offline", "notify.sock sin conexión"),
+                                 !ok, nullptr);
+            }
+        };
+        ctl_row->add_child(notify_pill_);
+        ctl_row->add_child(test_toast_btn_);
+        ctl_row->add_child(clear_notify_btn_);
+        notify_ctl_card_->set_trailing(ctl_row);
+        col->add_child(notify_ctl_card_);
+
+        sec_apps_ = new SectionHeader("");
+        col->add_child(sec_apps_);
+
+        apps_exp_ = new ExpanderCard("apps", "", "");
+        apps_exp_->set_expanded(true);
+        col->add_child(apps_exp_);
+
+        assoc_exp_ = new ExpanderCard("file", "", "");
+        col->add_child(assoc_exp_);
+
+        refresh_locale();
+        on_refresh();
+        return col;
+    }
+
+    void on_enter() override { on_refresh(); }
+
+    void on_refresh() override {
+        if (!apps_exp_) return;
+        NotifyStatus ns = collect_notify_status(ctx_ ? ctx_->config : nullptr);
+        suppress_ = true;
+        if (dnd_sw_) dnd_sw_->set_on(ns.dnd_enabled);
+        suppress_ = false;
+        if (notify_pill_) {
+            if (ns.reachable) {
+                notify_pill_->set_text(
+                    ui::String::format("%d / %d", ns.unread_count, ns.total_count).c_str());
+                notify_pill_->set_tone(PillTone::Success);
+            } else {
+                notify_pill_->set_text(loc_str("Offline", "Inactivo"));
+                notify_pill_->set_tone(PillTone::Neutral);
+            }
+        }
+
+        ui::Vec<AppEntryInfo> apps = collect_registered_apps(ctx_ ? ctx_->config : nullptr);
+        apps_exp_->body()->clear_children();
+        apps_exp_->set_summary_pill(ui::String::format("%zu", apps.size()).c_str(),
+                                    PillTone::Accent);
+        const char *lang = settings_locale();
+        for (size_t i = 0; i < apps.size(); i++) {
+            const AppEntryInfo &a = apps[i];
+            auto *row = new ui::Row();
+            row->set_main_align(ui::MainAlign::SpaceBetween);
+            row->set_cross_align(ui::Align::Center);
+            row->set_gap(8);
+
+            auto *info = new ui::Column();
+            info->set_flex(1.0f);
+            info->set_gap(1);
+            const char *disp_name =
+                (strcmp(lang, "es") == 0 && !a.name_es.empty()) ? a.name_es.c_str() : a.name.c_str();
+            info->add_child(new ui::Label(disp_name, ui::TextStyle::Body));
+            ui::String sub = ui::String::format("%s · %s", a.app_id.c_str(), a.exec_cmd.c_str());
+            auto *sub_lbl = new ui::Label(sub.c_str(), ui::TextStyle::Caption);
+            sub_lbl->set_secondary(true);
+            info->add_child(sub_lbl);
+            row->add_child(info);
+
+            auto *btns = new ui::Row();
+            btns->set_gap(6);
+            ui::String id_copy = a.id;
+            bool next_pin = !a.pinned;
+            auto *pin_btn = new ui::Button(
+                a.pinned ? loc_str("Unpin", "Desfijar") : loc_str("Pin", "Fijar"),
+                a.pinned ? ui::ButtonVariant::Accent : ui::ButtonVariant::Standard);
+            pin_btn->on_click = [this, pin_btn, id_copy, next_pin]() {
+                if (set_app_taskbar_pinned(id_copy.c_str(), next_pin,
+                                           ctx_ ? ctx_->config : nullptr)) {
+                    pin_btn->set_variant(next_pin ? ui::ButtonVariant::Accent
+                                                  : ui::ButtonVariant::Standard);
+                    pin_btn->set_label(next_pin ? loc_str("Pinned", "Fijado")
+                                                : loc_str("Unpinned", "Sin fijar"));
+                }
+            };
+
+            bool next_desk = !a.desktop_icon;
+            auto *desk_btn = new ui::Button(
+                a.desktop_icon ? loc_str("Desktop: On", "Escritorio: Sí")
+                               : loc_str("Desktop: Off", "Escritorio: No"),
+                ui::ButtonVariant::Standard);
+            desk_btn->on_click = [this, desk_btn, id_copy, next_desk]() {
+                if (set_app_desktop_icon(id_copy.c_str(), next_desk,
+                                         ctx_ ? ctx_->config : nullptr)) {
+                    desk_btn->set_label(next_desk ? loc_str("Desktop: On", "Escritorio: Sí")
+                                                  : loc_str("Desktop: Off", "Escritorio: No"));
+                }
+            };
+            btns->add_child(pin_btn);
+            btns->add_child(desk_btn);
+            row->add_child(btns);
+            apps_exp_->body()->add_child(row);
+        }
+
+        ui::Vec<FileAssocInfo> assocs = collect_file_associations(apps, ctx_ ? ctx_->config : nullptr);
+        assoc_exp_->body()->clear_children();
+        assoc_exp_->set_summary_pill(ui::String::format("%zu", assocs.size()).c_str(),
+                                     PillTone::Neutral);
+        for (size_t i = 0; i < assocs.size(); i++) {
+            auto *row = new ui::Row();
+            row->set_main_align(ui::MainAlign::SpaceBetween);
+            row->set_cross_align(ui::Align::Center);
+            row->add_child(new ui::Label(assocs[i].target.c_str(), ui::TextStyle::Caption));
+            row->add_child(new StatusPill(assocs[i].app_name.c_str(), PillTone::Accent, false, false));
+            assoc_exp_->body()->add_child(row);
+        }
+    }
+
+    void register_search(SearchIndex &index) const override {
+        {
+            SearchItem it;
+            it.setting_id = "apps.notifications";
+            it.page_id = "apps";
+            it.icon = "bell";
+            it.title_en = "Notifications & Do Not Disturb";
+            it.title_es = "Notificaciones y No molestar";
+            it.desc_en = "Toggle Do Not Disturb, test notify.sock toast, or clear alerts";
+            it.desc_es = "Activar No molestar, probar toast en notify.sock o limpiar alertas";
+            it.category_en = "Apps & Notifications";
+            it.category_es = "Aplicaciones y notificaciones";
+            it.keywords = "notifications dnd do not disturb toast notify.sock alert notificaciones";
+            index.add(ui::move(it));
+        }
+        {
+            SearchItem it;
+            it.setting_id = "apps.installed";
+            it.page_id = "apps";
+            it.icon = "apps";
+            it.title_en = "Installed Apps, Pins & Associations";
+            it.title_es = "Apps instaladas, pines y asociaciones";
+            it.desc_en = "Pin apps to taskbar, toggle desktop icons, and inspect MIME handlers";
+            it.desc_es = "Fijar apps en la barra, iconos de escritorio y tipos MIME";
+            it.category_en = "Apps & Notifications";
+            it.category_es = "Aplicaciones y notificaciones";
+            it.keywords = "apps installed taskbar pin desktop icon mime associations aplicaciones";
+            index.add(ui::move(it));
+        }
+    }
+
+    ui::Widget *find_setting_widget(const char *setting_id) override {
+        if (!setting_id) return nullptr;
+        if (strcmp(setting_id, "apps.notifications") == 0) return dnd_card_;
+        if (strcmp(setting_id, "apps.installed") == 0) return apps_exp_;
+        return nullptr;
+    }
+
+    void set_setting_highlight(const char *setting_id, float strength) override {
+        if (!setting_id) return;
+        if (strcmp(setting_id, "apps.notifications") == 0 && dnd_card_) {
+            dnd_card_->set_highlight(strength);
+        } else if (strcmp(setting_id, "apps.installed") == 0 && apps_exp_) {
+            apps_exp_->set_highlight(strength);
+        }
+    }
+
+    void refresh_locale() override {
+        if (!sec_notify_) return;
+        sec_notify_->set_title(loc_str("Notifications", "Notificaciones"));
+        dnd_card_->set_title(loc_str("Do Not Disturb", "No molestar"));
+        dnd_card_->set_subtitle(
+            loc_str("Silence non-critical desktop popups cleanly",
+                    "Silenciar ventanas emergentes no críticas"));
+        notify_ctl_card_->set_title(loc_str("Notification Center (notify.sock)",
+                                            "Centro de notificaciones (notify.sock)"));
+        notify_ctl_card_->set_subtitle(
+            loc_str("Send a live test notification or clear desktop alerts",
+                    "Enviar una notificación de prueba o limpiar alertas"));
+        if (test_toast_btn_) test_toast_btn_->set_label(loc_str("Test alert", "Probar alerta"));
+        if (clear_notify_btn_) clear_notify_btn_->set_label(loc_str("Clear all", "Limpiar"));
+
+        sec_apps_->set_title(loc_str("Apps & File Associations",
+                                     "Aplicaciones y asociaciones de archivo"));
+        apps_exp_->set_title(loc_str("Registered Applications (.app)",
+                                     "Aplicaciones registradas (.app)"));
+        apps_exp_->set_subtitle(
+            loc_str("Manage taskbar pins and desktop icon visibility",
+                    "Gestionar pines en barra de tareas e iconos del escritorio"));
+        assoc_exp_->set_title(loc_str("Default File & MIME Handlers",
+                                      "Asociaciones MIME y extensiones"));
+        assoc_exp_->set_subtitle(
+            loc_str("Resolved from .app descriptors and ConfigStore",
+                    "Resuelto desde descriptores .app y ConfigStore"));
+        on_refresh();
+    }
+
+  private:
+    PageContext *ctx_ = nullptr;
+    bool suppress_ = false;
+    SectionHeader *sec_notify_ = nullptr;
+    SettingCard *dnd_card_ = nullptr;
+    ui::ToggleSwitch *dnd_sw_ = nullptr;
+    SettingCard *notify_ctl_card_ = nullptr;
+    StatusPill *notify_pill_ = nullptr;
+    ui::Button *test_toast_btn_ = nullptr;
+    ui::Button *clear_notify_btn_ = nullptr;
+    SectionHeader *sec_apps_ = nullptr;
+    ExpanderCard *apps_exp_ = nullptr;
+    ExpanderCard *assoc_exp_ = nullptr;
+};
+
 } // namespace
 
 void register_stage4_pages(PageRegistry &registry) {
     registry.register_page(new NetworkPage());
     registry.register_page(new DevicesInputPage());
+    registry.register_page(new AppsNotifyPage());
 }
 
 } // namespace settings

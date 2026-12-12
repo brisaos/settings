@@ -1,4 +1,5 @@
 #include "a11y.hpp"
+#include "backend/apps_notify.hpp"
 #include "backend/auth.hpp"
 #include "backend/display.hpp"
 #include "backend/input.hpp"
@@ -498,16 +499,17 @@ void test_settings_app_end_to_end_and_hidpi() {
     sapp.handle_resize(960, 640);
 
     /* Verify deterministic page registration order & populated SearchIndex. */
-    assert(sapp.registry().count() == 9);
+    assert(sapp.registry().count() == 10);
     assert(strcmp(sapp.registry().at(0)->meta().id, "home") == 0);
     assert(strcmp(sapp.registry().at(1)->meta().id, "system") == 0);
     assert(strcmp(sapp.registry().at(2)->meta().id, "display") == 0);
     assert(strcmp(sapp.registry().at(3)->meta().id, "network") == 0);
     assert(strcmp(sapp.registry().at(4)->meta().id, "devices") == 0);
     assert(strcmp(sapp.registry().at(5)->meta().id, "personalization") == 0);
-    assert(strcmp(sapp.registry().at(6)->meta().id, "time_lang") == 0);
-    assert(strcmp(sapp.registry().at(7)->meta().id, "accessibility") == 0);
-    assert(strcmp(sapp.registry().at(8)->meta().id, "lock") == 0);
+    assert(strcmp(sapp.registry().at(6)->meta().id, "apps") == 0);
+    assert(strcmp(sapp.registry().at(7)->meta().id, "time_lang") == 0);
+    assert(strcmp(sapp.registry().at(8)->meta().id, "accessibility") == 0);
+    assert(strcmp(sapp.registry().at(9)->meta().id, "lock") == 0);
     assert(sapp.search_index().count() >= 10);
     assert(strcmp(sapp.registry().current_page_id(), "home") == 0);
 
@@ -567,14 +569,17 @@ void test_settings_app_end_to_end_and_hidpi() {
     assert(sapp.handle_global_key(ctrl_5));
     assert(strcmp(sapp.registry().current_page_id(), "devices") == 0);
 
-    ui::KeyEvent ctrl_8 = ctrl_3;
-    ctrl_8.keycode = KEY_8;
-    assert(sapp.handle_global_key(ctrl_8));
-    assert(strcmp(sapp.registry().current_page_id(), "accessibility") == 0);
+    ui::KeyEvent ctrl_7 = ctrl_3;
+    ctrl_7.keycode = KEY_7;
+    assert(sapp.handle_global_key(ctrl_7));
+    assert(strcmp(sapp.registry().current_page_id(), "apps") == 0);
 
     ui::KeyEvent ctrl_9 = ctrl_3;
     ctrl_9.keycode = KEY_9;
     assert(sapp.handle_global_key(ctrl_9));
+    assert(strcmp(sapp.registry().current_page_id(), "accessibility") == 0);
+
+    assert(sapp.navigate_to("lock"));
     assert(strcmp(sapp.registry().current_page_id(), "lock") == 0);
 
     /* Search jump into Stage 2/3 sections (system.storage & appearance.wallpaper). */
@@ -663,7 +668,7 @@ void test_settings_app_end_to_end_and_hidpi() {
     /* Open and close Lock Screen modal configure dialog cleanly in sandbox mode. */
     assert(sapp.navigate_to("lock"));
     sapp.handle_resize(960, 640);
-    ui::Widget *lock_card = sapp.registry().at(8)->find_setting_widget("lock.profile");
+    ui::Widget *lock_card = sapp.registry().at(9)->find_setting_widget("lock.profile");
     assert(lock_card != nullptr);
     ui::Button *cfg_btn = nullptr;
     for (size_t c = 0; c < lock_card->children().size(); c++) {
@@ -1251,6 +1256,56 @@ void test_input_backend() {
     printf("[PASS] test_input_backend\n");
 }
 
+void test_apps_notify_backend() {
+    char tmp_dir[] = "/tmp/brisa-settings-apps-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    settings::ConfigStore cfg;
+    cfg.set_sandbox_dir(tmp_dir);
+
+    ui::String sys_apps = ui::String::format("%s/sysapps", tmp_dir);
+    ui::String usr_apps = ui::String::format("%s/usrapps", tmp_dir);
+    ui::String pins_file = ui::String::format("%s/pins.conf", tmp_dir);
+
+    write_text_file(ui::String::format("%s/explorer.app", sys_apps.c_str()).c_str(),
+                    "id=explorer\nname=File Explorer\nicon=folder\nexec=/bin/explorer %f\n"
+                    "mime_types=inode/directory\npinned=false\ndesktop_icon=false\n");
+    write_text_file(ui::String::format("%s/terminal.app", sys_apps.c_str()).c_str(),
+                    "id=terminal\nname=Terminal\nicon=terminal\nexec=/bin/havoc\n"
+                    "mime_types=application/x-shellscript\nextensions=sh\npinned=true\n"
+                    "desktop_icon=true\n");
+
+    settings::AppsNotifyPaths ap;
+    ap.sys_apps_dir = sys_apps.c_str();
+    ap.fallback_apps_dir = "";
+    ap.user_apps_dir = usr_apps.c_str();
+    ap.pins_path = pins_file.c_str();
+    ap.notify_sock = "/nonexistent-notify.sock";
+
+    ui::Vec<settings::AppEntryInfo> list = settings::collect_registered_apps(&cfg, ap);
+    assert(list.size() == 2);
+    assert(list[0].id == "explorer" && !list[0].pinned);
+    assert(list[1].id == "terminal" && list[1].pinned && list[1].desktop_icon);
+
+    /* Pin explorer & toggle desktop_icon override cleanly. */
+    assert(settings::set_app_taskbar_pinned("explorer", true, &cfg, ap));
+    assert(settings::set_app_desktop_icon("explorer", true, &cfg, ap));
+    ui::Vec<settings::AppEntryInfo> list2 = settings::collect_registered_apps(&cfg, ap);
+    assert(list2[0].pinned && list2[0].desktop_icon);
+
+    /* File associations + ConfigStore MIME default override (with '/' sanitized safely). */
+    assert(settings::set_mime_default_app("inode/directory", "terminal", &cfg));
+    ui::Vec<settings::FileAssocInfo> assocs = settings::collect_file_associations(list2, &cfg);
+    assert(assocs.size() >= 2);
+    assert(assocs[0].target == "inode/directory" && assocs[0].app_id == "terminal");
+
+    /* DND + notify status offline handling. */
+    assert(settings::set_dnd_enabled(true, &cfg));
+    settings::NotifyStatus ns = settings::collect_notify_status(&cfg, ap);
+    assert(!ns.reachable && ns.dnd_enabled);
+
+    printf("[PASS] test_apps_notify_backend\n");
+}
+
 } // namespace
 
 int main() {
@@ -1268,6 +1323,7 @@ int main() {
     test_ui_kit_previews();
     test_network_backend();
     test_input_backend();
+    test_apps_notify_backend();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }
