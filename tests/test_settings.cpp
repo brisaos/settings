@@ -1,4 +1,5 @@
 #include "a11y.hpp"
+#include "backend/sys_info.hpp"
 #include "config_store.hpp"
 #include "i18n_local.hpp"
 #include "layout.hpp"
@@ -685,6 +686,85 @@ void test_settings_app_end_to_end_and_hidpi() {
     printf("[PASS] test_settings_app_end_to_end_and_hidpi\n");
 }
 
+void write_text_file(const char *path, const char *text) {
+    assert(settings::ConfigStore::ensure_parent_dirs(path));
+    assert(settings::ConfigStore::write_file_atomic(path, text, strlen(text)));
+}
+
+void test_sys_info_backend() {
+    char tmp_dir[] = "/tmp/brisa-settings-sysinfo-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    settings::ConfigStore cfg;
+    cfg.set_sandbox_dir(tmp_dir);
+
+    ui::String proc_dir = ui::String::format("%s/proc", tmp_dir);
+    ui::String sys_dir = ui::String::format("%s/sys", tmp_dir);
+    const char *h_path = "/etc/hostname";
+    const char *osrel_path = "/etc/os-release";
+
+    write_text_file(ui::String::format("%s/cpuinfo", proc_dir.c_str()).c_str(),
+                    "processor\t: 0\nmodel name\t: Brisa Virtual Core i7\n"
+                    "processor\t: 1\nmodel name\t: Brisa Virtual Core i7\n");
+    write_text_file(ui::String::format("%s/meminfo", proc_dir.c_str()).c_str(),
+                    "MemTotal:        524288 kB\n"
+                    "MemAvailable:    393216 kB\n"
+                    "SwapTotal:       262144 kB\n"
+                    "SwapFree:        196608 kB\n");
+    write_text_file(ui::String::format("%s/uptime", proc_dir.c_str()).c_str(), "3725.50 7400.00\n");
+    write_text_file(ui::String::format("%s/cmdline", proc_dir.c_str()).c_str(), "root=/dev/vda2 quiet\n");
+    write_text_file(ui::String::format("%s/block/zram0/disksize", sys_dir.c_str()).c_str(), "268435456\n");
+    write_text_file(ui::String::format("%s/block/zram0/mm_stat", sys_dir.c_str()).c_str(),
+                    "67108864 20971520 22020096 0 0 0 0 0\n");
+    write_text_file(ui::String::format("%s/firmware/efi/fw_platform_size", sys_dir.c_str()).c_str(), "64\n");
+    write_text_file(ui::String::format("%s/class/power_supply/AC/type", sys_dir.c_str()).c_str(), "Mains\n");
+    write_text_file(ui::String::format("%s/class/power_supply/AC/online", sys_dir.c_str()).c_str(), "1\n");
+    write_text_file(ui::String::format("%s/class/power_supply/BAT0/type", sys_dir.c_str()).c_str(), "Battery\n");
+    write_text_file(ui::String::format("%s/class/power_supply/BAT0/capacity", sys_dir.c_str()).c_str(), "84\n");
+    write_text_file(ui::String::format("%s/class/power_supply/BAT0/status", sys_dir.c_str()).c_str(), "Charging\n");
+    write_text_file(cfg.resolve_system_path(h_path).c_str(), "brisa-devbox\n");
+    write_text_file(cfg.resolve_system_path(osrel_path).c_str(),
+                    "NAME=\"BrisaOS\"\nVERSION_ID=\"0.11\"\n");
+
+    settings::SysInfoPaths paths;
+    paths.proc_root = proc_dir.c_str();
+    paths.sys_root = sys_dir.c_str();
+    paths.hostname_path = h_path;
+    paths.os_release_path = osrel_path;
+
+    settings::SysInfoSnapshot s = settings::collect_sys_info(&cfg, paths);
+    assert(s.hostname == "brisa-devbox");
+    assert(s.cpu_model == "Brisa Virtual Core i7");
+    assert(s.cpu_cores == 2);
+    assert(s.mem_total_kb == 524288);
+    assert(s.zram_present && s.zram_disk_bytes == 268435456ULL);
+    assert(s.zram_compr_data_bytes == 20971520ULL);
+    assert(s.uptime_seconds == 3725);
+    assert(s.uefi_boot);
+    assert(s.kernel_cmdline == "root=/dev/vda2 quiet");
+    assert(s.ac_online && s.battery_present && s.battery_pct == 84 && s.battery_charging);
+
+    /* Validation + sandboxed apply_hostname. */
+    ui::String err;
+    assert(!settings::validate_hostname("", &err));
+    assert(!settings::validate_hostname("-bad", &err));
+    assert(!settings::validate_hostname("bad host", &err));
+    assert(settings::validate_hostname("brisa-ws11", &err));
+    assert(settings::apply_hostname("brisa-ws11", &cfg, paths, &err));
+    settings::SysInfoSnapshot s2 = settings::collect_sys_info(&cfg, paths);
+    assert(s2.hostname == "brisa-ws11");
+
+    /* Power actions must stay safely blocked in sandbox mode. */
+    assert(!settings::request_power_action(settings::PowerAction::Reboot, &cfg, true, &err));
+    assert(!err.empty());
+
+    assert(settings::format_uptime_human(3725, false) == "1h 2m");
+    ui::String specs = settings::format_specs_summary(s2, false);
+    assert(strstr(specs.c_str(), "brisa-ws11") != nullptr);
+    assert(strstr(specs.c_str(), "zram:") != nullptr);
+
+    printf("[PASS] test_sys_info_backend\n");
+}
+
 } // namespace
 
 int main() {
@@ -695,6 +775,7 @@ int main() {
     test_ui_kit_cards_and_render();
     test_nav_shell_and_search_palette();
     test_settings_app_end_to_end_and_hidpi();
+    test_sys_info_backend();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }
