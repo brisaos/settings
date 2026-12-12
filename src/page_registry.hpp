@@ -66,6 +66,12 @@ class SettingsPage {
         return nullptr;
     }
 
+    /* Updates the animated search-jump highlight strength [0..1] for setting_id (no RTTI). */
+    virtual void set_setting_highlight(const char *setting_id, float strength) {
+        (void)setting_id;
+        (void)strength;
+    }
+
     /* Updates localized labels when the interface language changes live. */
     virtual void refresh_locale() {}
 

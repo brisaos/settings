@@ -32,8 +32,8 @@ LIBS     := $(OS_BUILD)/libui.a \
             $(OS_BUILD)/imagelibs/lib/libjpeg.a \
             -lm
 
-CORE_SRCS := src/i18n_local.cpp src/config_store.cpp src/search_index.cpp src/page_registry.cpp src/ui_kit/setting_cards.cpp src/ui_kit/nav_shell.cpp
-APP_SRCS  :=
+CORE_SRCS := src/i18n_local.cpp src/config_store.cpp src/search_index.cpp src/page_registry.cpp src/ui_kit/setting_cards.cpp src/ui_kit/nav_shell.cpp src/pages/core_pages.cpp src/settings_app.cpp
+APP_SRCS  := src/main.cpp
 SRCS      := $(CORE_SRCS) $(APP_SRCS)
 
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/%.o,$(CORE_SRCS))
