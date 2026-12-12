@@ -3,6 +3,7 @@
 #include "a11y.hpp"
 #include "i18n_local.hpp"
 #include "pages/core_pages.hpp"
+#include "pages/stage2_pages.hpp"
 #include "theme.hpp"
 
 #include <linux/input-event-codes.h>
@@ -110,8 +111,9 @@ void SettingsApp::init(ui::EventLoop *loop, const char *initial_page) {
     }
     animator_.set_reduced_motion(ui::a11y().reduced_motion());
 
-    /* Register modular Stage 1 pages (sorted by PageMeta::order). */
+    /* Register modular pages (sorted by PageMeta::order). */
     register_stage1_pages(registry_);
+    register_stage2_pages(registry_);
     registry_.rebuild_search_index(search_index_);
     for (size_t i = 0; i < registry_.count(); i++) {
         page_views_.push_back(nullptr);
@@ -119,6 +121,7 @@ void SettingsApp::init(ui::EventLoop *loop, const char *initial_page) {
 
     /* Wire shared PageContext callbacks. */
     page_ctx_.config = &config_;
+    page_ctx_.host = &host_;
     page_ctx_.navigate_to = [this](const char *pid, const char *sid) { navigate_to(pid, sid); };
     page_ctx_.show_toast = [this](const char *msg, bool err, ui::Callback<void()> undo) {
         show_toast(msg, err, ui::move(undo));

@@ -492,12 +492,14 @@ void test_settings_app_end_to_end_and_hidpi() {
     sapp.init(nullptr, "home");
     sapp.handle_resize(960, 640);
 
-    /* Verify deterministic Stage 1 page registration order & populated SearchIndex. */
-    assert(sapp.registry().count() == 5);
+    /* Verify deterministic page registration order & populated SearchIndex. */
+    assert(sapp.registry().count() == 6);
     assert(strcmp(sapp.registry().at(0)->meta().id, "home") == 0);
     assert(strcmp(sapp.registry().at(1)->meta().id, "system") == 0);
     assert(strcmp(sapp.registry().at(2)->meta().id, "personalization") == 0);
     assert(strcmp(sapp.registry().at(3)->meta().id, "time_lang") == 0);
+    assert(strcmp(sapp.registry().at(4)->meta().id, "accessibility") == 0);
+    assert(strcmp(sapp.registry().at(5)->meta().id, "lock") == 0);
     assert(strcmp(sapp.registry().at(4)->meta().id, "accessibility") == 0);
     assert(sapp.search_index().count() >= 10);
     assert(strcmp(sapp.registry().current_page_id(), "home") == 0);
@@ -540,13 +542,26 @@ void test_settings_app_end_to_end_and_hidpi() {
     assert(sapp.handle_global_key(alt_right));
     assert(strcmp(sapp.registry().current_page_id(), "personalization") == 0);
 
-    /* Ctrl+5 jumps directly to Accessibility; Ctrl+R shows toast; Esc dismisses toast. */
+    /* Ctrl+5 jumps directly to Accessibility; Ctrl+6 jumps to Lock Screen; Ctrl+R shows toast. */
     ui::KeyEvent ctrl_5;
     ctrl_5.kind = ui::KeyEventKind::Down;
     ctrl_5.keycode = KEY_5;
     ctrl_5.modifiers = ui::MOD_CTRL;
     assert(sapp.handle_global_key(ctrl_5));
     assert(strcmp(sapp.registry().current_page_id(), "accessibility") == 0);
+
+    ui::KeyEvent ctrl_6 = ctrl_5;
+    ctrl_6.keycode = KEY_6;
+    assert(sapp.handle_global_key(ctrl_6));
+    assert(strcmp(sapp.registry().current_page_id(), "lock") == 0);
+
+    /* Search jump into Stage 2 sections (system.storage & lock.profile). */
+    sapp.open_search();
+    sapp.search_palette()->set_query("almacenamiento");
+    assert(sapp.search_palette()->result_count() >= 1);
+    assert(sapp.host().dispatch_key(enter));
+    assert(strcmp(sapp.registry().current_page_id(), "system") == 0);
+    assert(strcmp(sapp.registry().current_setting_id(), "system.storage") == 0);
 
     ui::KeyEvent ctrl_r;
     ctrl_r.kind = ui::KeyEventKind::Down;
@@ -606,7 +621,7 @@ void test_settings_app_end_to_end_and_hidpi() {
         ui::a11y().set_high_contrast(false);
     }
 
-    /* 200% HiDPI render pass on Personalization preview page (1920x1280 physical). */
+    /* 200% HiDPI render pass across all 6 pages (1920x1280 physical). */
     assert(sapp.navigate_to("personalization"));
     ui::set_theme(ui::ThemeMode::Light);
     sapp.notify_theme_changed();
@@ -615,6 +630,38 @@ void test_settings_app_end_to_end_and_hidpi() {
     gfx::Canvas c_hi(buf_hi, 1920, 1280);
     sapp.host().paint(c_hi, gfx::Rect{0, 0, 1920, 1280}, 240u);
     assert(buf_hi[0] != 0u);
+
+    /* Open and close Lock Screen modal configure dialog cleanly in sandbox mode. */
+    assert(sapp.navigate_to("lock"));
+    sapp.handle_resize(960, 640);
+    ui::Widget *lock_card = sapp.registry().at(5)->find_setting_widget("lock.profile");
+    assert(lock_card != nullptr);
+    ui::Button *cfg_btn = nullptr;
+    for (size_t c = 0; c < lock_card->children().size(); c++) {
+        ui::Widget *ch = lock_card->children()[c];
+        for (size_t k = 0; k < ch->children().size(); k++) {
+            ui::Widget *leaf = ch->children()[k];
+            if (leaf->focusable() && leaf->bounds().w >= 60) {
+                cfg_btn = static_cast<ui::Button *>(leaf);
+            }
+        }
+    }
+    assert(cfg_btn != nullptr);
+    ui::PointerEvent ldn;
+    ldn.kind = ui::PointerEventKind::Down;
+    ldn.button = ui::MouseButton::Left;
+    ldn.x = cfg_btn->bounds().x + cfg_btn->bounds().w / 2;
+    ldn.y = cfg_btn->bounds().y + cfg_btn->bounds().h / 2;
+    ui::PointerEvent lup = ldn;
+    lup.kind = ui::PointerEventKind::Up;
+    sapp.host().dispatch_pointer(ldn);
+    sapp.host().dispatch_pointer(lup);
+    sapp.host().layout(960, 640);
+    assert(sapp.host().has_modal_overlay());
+    sapp.host().paint(cb, gfx::Rect{0, 0, 960, 640}, 120u);
+    assert(sapp.host().dispatch_key(esc));
+    assert(!sapp.host().has_modal_overlay());
+
     free(buf_hi);
 
     free(buf_a);

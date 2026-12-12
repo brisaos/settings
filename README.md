@@ -6,17 +6,18 @@ Native modular system settings application for BrisaOS, built with `libui.a` and
 - **App ID:** `org.brisa.settings` (descriptor: [`share/apps/settings.app`](share/apps/settings.app))
 - **Roadmap:** [`ROADMAP.md`](ROADMAP.md)
 
-## Features (Stage 1)
+## Features (Stages 1 & 2)
 
-- **Modular `PageRegistry`:** Self-registering settings pages with `is_available()` runtime/hardware gating so future BrisaOS phases (audio, accounts, power, security, updates, Wi-Fi/Bluetooth) plug in cleanly without rewriting the shell.
+- **Modular `PageRegistry`:** Self-registering settings pages with `is_available()` runtime/hardware gating so future BrisaOS phases (audio, multi-user accounts, power, security, updates, Wi-Fi/Bluetooth) plug in cleanly without rewriting the shell.
 - **Universal `Ctrl+K` Search Palette:** Instant bilingual (`en`/`es`) search with Spanish accent-folding, technical synonyms, live current-value badges, and jump-to-setting scroll + animated accent highlight pulse.
 - **Responsive Fluent Chrome:** Mica navigation rail (`236 px` full <-> `56 px` compact icon rail below `720 px`), sticky `HeaderBar` with Back/Forward history, clickable breadcrumbs, quick theme toggle, Refresh, and floating Acrylic `ToastBanner` with Undo.
-- **Live Stage 1 Pages:**
-  - **Home:** Device overview card (`uname`, hostname, CPU/RAM, Copy specs), quick Light/Dark/High Contrast toggles, and jump cards with live status pills.
-  - **System:** Hardware summary, live `/proc/meminfo` RAM/swap `UsageBar`, and configuration/sandbox path inspector.
+- **Live Pages:**
+  - **Home:** Live device overview card (`uname`, hostname, CPU/cores, RAM, uptime, Copy specs), quick Light/Dark/High Contrast toggles, and jump cards with live status pills (including storage & lock status).
+  - **System:** Full hardware summary, **Rename device** dialog (`/etc/hostname` + `sethostname`), memory + compressed **zram0** usage, firmware/UEFI & boot `cmdline`, **Storage & Drives** (`/proc/mounts` + `statvfs` + `/dev/disk/by-*` + safe USB `/media/*` **Eject**), Battery/AC + init **Restart / Shut down** confirmation dialogs, `/etc/services.d/*.conf` + `/run/*.pid` **Services** inspector, `/var/log/{init,kern}.log` viewer, and Settings persistence paths.
   - **Personalization:** Live miniature desktop preview, Theme Mode (`Light` / `Dark` / `High Contrast`), curated Fluent accent swatches, custom `#RRGGBB` hex input, and live WCAG 2.1 contrast ratio readout (`AA`/`AAA`).
   - **Time & Language:** Live local/UTC clock readout and instant English/Spanish display language switching.
   - **Accessibility:** Live typography preview, Text Scale (`75%–200%`), High Contrast, Reduced Motion, Always Show Focus Rings, and an expandable BrisaOS keyboard shortcuts cheat sheet.
+  - **Lock Screen:** Sign-in profile (`display_name`, username) and SHA-256 salted password management backed by `/etc/brisa-auth.conf` (with live modal configure/set/remove password dialog).
 - **Atomic `ConfigStore` & Host `--sandbox` Safety:** Persists preferences atomically to `~/.config/brisa/settings.conf` (mirroring runtime compatibility files to `$XDG_RUNTIME_DIR/`), and automatically sandboxes writes under `/tmp/brisa-settings-sandbox` when previewed on a non-BrisaOS Linux/WSLg host.
 - **~0% idle CPU:** No background polling; animations disarm their timer immediately upon completion.
 
@@ -43,7 +44,7 @@ settings [options]
 | `--theme light\|dark\|hc` | Initial theme (`hc` = High Contrast) |
 | `--accent RRGGBB` | Accent color hex override |
 | `--lang en\|es` | Interface language |
-| `--page ID` | Initial page (`home`, `system`, `personalization`, `time_lang`, `accessibility`) |
+| `--page ID` | Initial page (`home`, `system`, `personalization`, `time_lang`, `accessibility`, `lock`) |
 | `--text-scale N` | Text scale factor (`0.75`–`2.50`) |
 | `--width N` / `--height N` | Initial window size (default `960x640`, min `640x460`) |
 | `--maximized` | Start maximized |
@@ -80,9 +81,14 @@ make run-app APP=settings ARGS="--theme dark"   # run directly on host Wayland (
 | `src/config_store.*` | Atomic INI persistence, `$XDG_RUNTIME_DIR` mirrors, and `--sandbox` path isolation |
 | `src/search_index.*` | Global bilingual search engine with synonym scoring and live value providers |
 | `src/page_registry.*` | `SettingsPage` interface, `PageRegistry`, `is_available()` gating, and history stack |
+| `src/backend/sys_info.*` | Hostname, hardware, `/proc/meminfo` + `zram0`, uptime, UEFI/cmdline, battery, and PID 1 power actions |
+| `src/backend/storage.*` | `/proc/mounts` parser, `statvfs` usage, `/dev/disk/by-*` labels/UUIDs, and safe `/media/*` `umount2` eject |
+| `src/backend/services.*` | `/etc/services.d/*.conf` + `/run/*.pid` inspector and `/var/log/{init,kern}.log` tail reader |
+| `src/backend/auth.*` | `/etc/brisa-auth.conf` SHA-256 salted password & display name backend |
 | `src/ui_kit/setting_cards.*` | `MicaRoot`, `ContentStage`, `SectionHeader`, `StatusPill`, `UsageBar`, `SettingCard`, `ActionRow`, `ExpanderCard`, `ToastBanner` |
 | `src/ui_kit/nav_shell.*` | Responsive `NavSidebar`, `HeaderBar`, and `Ctrl+K` `SearchPalette` |
-| `src/pages/core_pages.*` | Live Stage 1 pages (`Home`, `System`, `Personalization`, `Time & Language`, `Accessibility`) |
+| `src/pages/core_pages.*` | Live `Home`, `Personalization`, `Time & Language`, and `Accessibility` pages |
+| `src/pages/stage2_pages.*` | Full `System` and `Lock Screen` pages with rename, power, and lock password dialogs |
 | `src/settings_app.*` | Headless-testable application controller (`SettingsApp`) |
 | `src/main.cpp` | Wayland window, CLI options, `signalfd`, and `[READY]` telemetry |
 | `tests/test_settings.cpp` | Host unit, interaction, and Light/Dark/HC/200% HiDPI render tests |

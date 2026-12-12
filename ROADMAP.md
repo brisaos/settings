@@ -29,10 +29,10 @@ Native modular system settings application for **BrisaOS** (Roadmap task **11.3*
 - [x] **1.7** Stage 1 verification: comprehensive host unit + offscreen Light/Dark/HC/200% HiDPI render tests (`tests/test_settings.cpp`), `os/scripts/build-apps.sh` discovery check, and updated `README.md` / `ROADMAP.md`.
 
 ### Stage 2 — System, Hardware, Storage, Services & Lock Profile
-- [ ] **2.1** `sys_info` backend: live hostname (`/etc/hostname` + `sethostname`), `uname`, CPU, RAM + zram, uptime, boot mode, battery, and power actions.
-- [ ] **2.2** `storage` backend: `/proc/mounts`, `statvfs` bars, `/dev/disk/by-*`, and USB `/media/*` safe eject (`umount2`).
-- [ ] **2.3** `services` & `auth` backends: `/etc/services.d/*.conf` + `/run/*.pid` + persistent logs (`/var/log/{init,kern}.log`) and `/etc/brisa-auth.conf` lock profile/password management.
-- [ ] **2.4** Full **Home**, **System**, and **Lock Screen** pages with Copy Specs, Hostname rename, Storage bars, Services inspector, and Lock password dialog.
+- [x] **2.1** `sys_info` backend: live hostname (`/etc/hostname` + `sethostname`), `uname`, CPU, RAM + zram, uptime, boot mode, battery, and power actions.
+- [x] **2.2** `storage` backend: `/proc/mounts`, `statvfs` bars, `/dev/disk/by-*`, and USB `/media/*` safe eject (`umount2`).
+- [x] **2.3** `services` & `auth` backends: `/etc/services.d/*.conf` + `/run/*.pid` + persistent logs (`/var/log/{init,kern}.log`) and `/etc/brisa-auth.conf` lock profile/password management.
+- [x] **2.4** Full **Home**, **System**, and **Lock Screen** pages with Copy Specs, Hostname rename, Storage bars, Services inspector, and Lock password dialog.
 
 ### Stage 3 — Personalization, Display & Live Visual Previews
 - [ ] **3.1** `personalization` & `display` backends: wallpaper scanner (`/usr/share/wallpapers/`), theme/accent/wallpaper mode persistence, live Wayland `wl_output` v4 + `zxdg_output_manager_v1` v3 monitor discovery, `/sys/class/backlight` + `display.conf` brightness.

@@ -1,6 +1,9 @@
 #include "pages/core_pages.hpp"
 
 #include "a11y.hpp"
+#include "backend/auth.hpp"
+#include "backend/storage.hpp"
+#include "backend/sys_info.hpp"
 #include "font_manager.hpp"
 #include "i18n_local.hpp"
 #include "icons.hpp"
@@ -14,9 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/utsname.h>
 #include <time.h>
-#include <unistd.h>
 
 namespace settings {
 
@@ -40,65 +41,6 @@ constexpr AccentPreset ACCENT_PRESETS[] = {
 };
 
 constexpr size_t ACCENT_PRESET_COUNT = sizeof(ACCENT_PRESETS) / sizeof(ACCENT_PRESETS[0]);
-
-struct QuickSysSnapshot {
-    ui::String hostname;
-    ui::String kernel;
-    ui::String arch;
-    int32_t cpu_cores = 1;
-    uint64_t mem_total_kb = 0;
-    uint64_t mem_avail_kb = 0;
-    uint64_t swap_total_kb = 0;
-    uint64_t swap_free_kb = 0;
-};
-
-QuickSysSnapshot read_quick_sys_snapshot() {
-    QuickSysSnapshot s;
-    char hbuf[128] = {};
-    if (gethostname(hbuf, sizeof(hbuf) - 1) == 0 && hbuf[0]) {
-        s.hostname = hbuf;
-    } else {
-        s.hostname = "brisa";
-    }
-    struct utsname u;
-    memset(&u, 0, sizeof(u));
-    if (uname(&u) == 0) {
-        s.kernel = ui::String::format("%s %s", u.sysname, u.release);
-        s.arch = u.machine;
-    } else {
-        s.kernel = "Linux";
-        s.arch = "x86_64";
-    }
-    long cores = sysconf(_SC_NPROCESSORS_ONLN);
-    s.cpu_cores = (cores > 0 && cores < 1024) ? static_cast<int32_t>(cores) : 1;
-
-    FILE *f = fopen("/proc/meminfo", "r");
-    if (f) {
-        char line[128];
-        while (fgets(line, sizeof(line), f)) {
-            unsigned long long val = 0;
-            if (sscanf(line, "MemTotal: %llu kB", &val) == 1) {
-                s.mem_total_kb = val;
-            } else if (sscanf(line, "MemAvailable: %llu kB", &val) == 1) {
-                s.mem_avail_kb = val;
-            } else if (sscanf(line, "SwapTotal: %llu kB", &val) == 1) {
-                s.swap_total_kb = val;
-            } else if (sscanf(line, "SwapFree: %llu kB", &val) == 1) {
-                s.swap_free_kb = val;
-            }
-        }
-        fclose(f);
-    }
-    return s;
-}
-
-ui::String format_mib(uint64_t kb) {
-    double mib = static_cast<double>(kb) / 1024.0;
-    if (mib >= 1024.0) {
-        return ui::String::format("%.1f GiB", mib / 1024.0);
-    }
-    return ui::String::format("%.0f MiB", mib);
-}
 
 const char *theme_label_localized(ui::ThemeMode m) {
     switch (m) {
@@ -477,6 +419,18 @@ class HomePage : public SettingsPage {
         };
         col->add_child(row_sys_);
 
+        row_storage_ = new ActionRow("folder", "", "");
+        row_storage_->on_click = [this]() {
+            if (ctx_ && ctx_->navigate_to) ctx_->navigate_to("system", "system.storage");
+        };
+        col->add_child(row_storage_);
+
+        row_lock_ = new ActionRow("lock", "", "");
+        row_lock_->on_click = [this]() {
+            if (ctx_ && ctx_->navigate_to) ctx_->navigate_to("lock", "");
+        };
+        col->add_child(row_lock_);
+
         refresh_locale();
         on_refresh();
         return col;
@@ -486,12 +440,16 @@ class HomePage : public SettingsPage {
 
     void on_refresh() override {
         if (!hero_card_) return;
-        QuickSysSnapshot s = read_quick_sys_snapshot();
-        ui::String title = ui::String::format("%s · BrisaOS", s.hostname.c_str());
-        ui::String sub = ui::String::format("%s (%s) · %d %s · %s RAM", s.kernel.c_str(),
+        SysInfoSnapshot s = collect_sys_info(ctx_ ? ctx_->config : nullptr);
+        ui::String title = ui::String::format("%s · %s %s", s.hostname.c_str(), s.os_name.c_str(),
+                                              s.os_version.c_str());
+        ui::String up = format_uptime_human(s.uptime_seconds, is_spanish_locale());
+        ui::String sub = ui::String::format("%s %s (%s) · %d %s · %s RAM · %s %s",
+                                            s.kernel_name.c_str(), s.kernel_release.c_str(),
                                             s.arch.c_str(), s.cpu_cores,
                                             loc_str("cores", "núcleos"),
-                                            format_mib(s.mem_total_kb).c_str());
+                                            format_kib_human(s.mem_total_kb).c_str(),
+                                            loc_str("Up", "Activo"), up.c_str());
         hero_card_->set_title(title.c_str());
         hero_card_->set_subtitle(sub.c_str());
 
@@ -515,8 +473,23 @@ class HomePage : public SettingsPage {
                                       pct == 100 ? PillTone::Neutral : PillTone::Accent);
         }
         if (row_sys_) {
-            ui::String mem = format_mib(s.mem_total_kb);
+            ui::String mem = format_kib_human(s.mem_total_kb);
             row_sys_->set_value_text(mem.c_str(), PillTone::Success);
+        }
+        if (row_storage_) {
+            StorageSummary st = collect_storage_info();
+            if (st.total_bytes > 0) {
+                ui::String su = ui::String::format("%s / %s", format_bytes_human(st.used_bytes).c_str(),
+                                                   format_bytes_human(st.total_bytes).c_str());
+                row_storage_->set_value_text(su.c_str(), PillTone::Neutral);
+            }
+        }
+        if (row_lock_) {
+            AuthProfile ap = load_auth_profile(ctx_ ? ctx_->config : nullptr);
+            row_lock_->set_value_text(
+                ap.password_required ? loc_str("Protected", "Protegido")
+                                     : loc_str("No password", "Sin clave"),
+                ap.password_required ? PillTone::Success : PillTone::Neutral);
         }
     }
 
@@ -548,19 +521,23 @@ class HomePage : public SettingsPage {
                     "Escala de texto, movimiento reducido, foco y atajos"));
         row_sys_->set_title(loc_str("System", "Sistema"));
         row_sys_->set_subtitle(
-            loc_str("Hardware summary, memory usage, and configuration paths",
-                    "Resumen de hardware, memoria y rutas de configuración"));
+            loc_str("Hardware, memory, zram, storage, services, and power",
+                    "Hardware, memoria, zram, almacenamiento, servicios y energía"));
+        row_storage_->set_title(loc_str("Storage & Drives", "Almacenamiento y unidades"));
+        row_storage_->set_subtitle(
+            loc_str("Mounted partitions, disk space, and USB ejection",
+                    "Particiones montadas, espacio en disco y expulsión USB"));
+        row_lock_->set_title(loc_str("Lock Screen", "Pantalla de bloqueo"));
+        row_lock_->set_subtitle(
+            loc_str("Display name and Win+L lock password",
+                    "Nombre visible y contraseña de bloqueo Win+L"));
         on_refresh();
     }
 
   private:
     void copy_specs() {
-        QuickSysSnapshot s = read_quick_sys_snapshot();
-        ui::String clip = ui::String::format(
-            "BrisaOS (%s %s)\nHost: %s\nCPU Cores: %d\nRAM: %s\nTheme: %s",
-            s.kernel.c_str(), s.arch.c_str(), s.hostname.c_str(), s.cpu_cores,
-            format_mib(s.mem_total_kb).c_str(),
-            ConfigStore::theme_mode_name(ui::active_theme_mode()));
+        SysInfoSnapshot s = collect_sys_info(ctx_ ? ctx_->config : nullptr);
+        ui::String clip = format_specs_summary(s, is_spanish_locale());
         ui::clipboard().set_text(clip.c_str());
         if (ctx_ && ctx_->show_toast) {
             ctx_->show_toast(
@@ -613,226 +590,11 @@ class HomePage : public SettingsPage {
     ActionRow *row_lang_ = nullptr;
     ActionRow *row_a11y_ = nullptr;
     ActionRow *row_sys_ = nullptr;
+    ActionRow *row_storage_ = nullptr;
+    ActionRow *row_lock_ = nullptr;
 };
 
-/* ---------------- 2. SystemPage ---------------- */
-
-class SystemPage : public SettingsPage {
-  public:
-    PageMeta meta() const override {
-        PageMeta m;
-        m.id = "system";
-        m.icon = "desktop";
-        m.title_en = "System";
-        m.title_es = "Sistema";
-        m.subtitle_en = "About this device, memory, and configuration";
-        m.subtitle_es = "Acerca del equipo, memoria y configuración";
-        m.order = 20;
-        return m;
-    }
-
-    ui::Widget *build_view(PageContext &ctx) override {
-        ctx_ = &ctx;
-        auto *col = new ui::Column();
-        col->set_gap(10);
-        col->set_cross_align(ui::Align::Stretch);
-
-        sec_about_ = new SectionHeader(loc_str("About This Device", "Acerca de este equipo"));
-        col->add_child(sec_about_);
-
-        about_card_ = new SettingCard("info", "", "");
-        copy_btn_ = new ui::Button(loc_str("Copy specs", "Copiar datos"), ui::ButtonVariant::Accent);
-        copy_btn_->set_icon_name("copy");
-        copy_btn_->on_click = [this]() {
-            QuickSysSnapshot s = read_quick_sys_snapshot();
-            ui::String clip = ui::String::format(
-                "BrisaOS\nHost: %s\nKernel: %s (%s)\nCPUs: %d\nMemory: %s", s.hostname.c_str(),
-                s.kernel.c_str(), s.arch.c_str(), s.cpu_cores, format_mib(s.mem_total_kb).c_str());
-            ui::clipboard().set_text(clip.c_str());
-            if (ctx_ && ctx_->show_toast) {
-                ctx_->show_toast(
-                    loc_str("Copied device specifications", "Especificaciones copiadas"), false,
-                    nullptr);
-            }
-        };
-        about_card_->set_trailing(copy_btn_);
-        col->add_child(about_card_);
-
-        sec_mem_ = new SectionHeader(loc_str("Memory & Swap", "Memoria y swap"));
-        col->add_child(sec_mem_);
-
-        mem_exp_ = new ExpanderCard("desktop", "", "");
-        mem_exp_->set_expanded(true);
-        ram_bar_ = new UsageBar("RAM", 0.0f, "");
-        swap_bar_ = new UsageBar("Swap / zram", 0.0f, "");
-        mem_exp_->body()->add_child(ram_bar_);
-        mem_exp_->body()->add_child(swap_bar_);
-        col->add_child(mem_exp_);
-
-        sec_cfg_ = new SectionHeader(loc_str("Configuration Storage", "Almacenamiento de ajustes"));
-        col->add_child(sec_cfg_);
-
-        cfg_exp_ = new ExpanderCard("settings", "", "");
-        cfg_path_lbl_ = new ui::Label("", ui::TextStyle::Caption);
-        cfg_path_lbl_->set_secondary(true);
-        rt_path_lbl_ = new ui::Label("", ui::TextStyle::Caption);
-        rt_path_lbl_->set_secondary(true);
-        cfg_exp_->body()->add_child(cfg_path_lbl_);
-        cfg_exp_->body()->add_child(rt_path_lbl_);
-        col->add_child(cfg_exp_);
-
-        refresh_locale();
-        on_refresh();
-        return col;
-    }
-
-    void on_enter() override { on_refresh(); }
-
-    void on_refresh() override {
-        if (!about_card_) return;
-        QuickSysSnapshot s = read_quick_sys_snapshot();
-        ui::String title = ui::String::format("%s · %s", s.hostname.c_str(), s.kernel.c_str());
-        ui::String sub = ui::String::format("%s: %s · %d %s", loc_str("Architecture", "Arquitectura"),
-                                            s.arch.c_str(), s.cpu_cores,
-                                            loc_str("logical CPUs", "CPUs lógicas"));
-        about_card_->set_title(title.c_str());
-        about_card_->set_subtitle(sub.c_str());
-
-        if (s.mem_total_kb > 0) {
-            uint64_t used = (s.mem_total_kb > s.mem_avail_kb) ? (s.mem_total_kb - s.mem_avail_kb) : 0;
-            float ratio = static_cast<float>(used) / static_cast<float>(s.mem_total_kb);
-            ui::String used_s = format_mib(used);
-            ui::String tot_s = format_mib(s.mem_total_kb);
-            ui::String val = ui::String::format("%s / %s", used_s.c_str(), tot_s.c_str());
-            ram_bar_->set_ratio(ratio);
-            ram_bar_->set_value_text(val.c_str());
-            mem_exp_->set_summary_pill(val.c_str(),
-                                       ratio > 0.85f ? PillTone::Warning : PillTone::Success);
-        }
-        if (s.swap_total_kb > 0) {
-            uint64_t su = (s.swap_total_kb > s.swap_free_kb) ? (s.swap_total_kb - s.swap_free_kb) : 0;
-            float sr = static_cast<float>(su) / static_cast<float>(s.swap_total_kb);
-            ui::String su_s = format_mib(su);
-            ui::String st_s = format_mib(s.swap_total_kb);
-            ui::String sval = ui::String::format("%s / %s", su_s.c_str(), st_s.c_str());
-            swap_bar_->set_ratio(sr);
-            swap_bar_->set_value_text(sval.c_str());
-            swap_bar_->set_visible(true);
-        } else {
-            swap_bar_->set_visible(false);
-        }
-
-        if (ctx_ && ctx_->config) {
-            bool sb = ctx_->config->is_sandboxed();
-            cfg_exp_->set_summary_pill(
-                sb ? loc_str("Sandbox", "Sandbox") : loc_str("Live OS", "Sistema"),
-                sb ? PillTone::Warning : PillTone::Success);
-            ui::String cp = ui::String::format("%s: %s", loc_str("Config file", "Archivo config"),
-                                               ctx_->config->config_path().c_str());
-            ui::String rp = ui::String::format("%s: %s", loc_str("Runtime dir", "Dir runtime"),
-                                               ctx_->config->runtime_dir().c_str());
-            cfg_path_lbl_->set_text(cp.c_str());
-            rt_path_lbl_->set_text(rp.c_str());
-        }
-    }
-
-    void register_search(SearchIndex &index) const override {
-        {
-            SearchItem it;
-            it.setting_id = "system.about";
-            it.page_id = "system";
-            it.icon = "info";
-            it.title_en = "About This Device";
-            it.title_es = "Acerca de este equipo";
-            it.desc_en = "Hostname, Linux kernel version, architecture, and CPU cores";
-            it.desc_es = "Nombre de equipo, versión del kernel Linux, arquitectura y CPUs";
-            it.category_en = "System";
-            it.category_es = "Sistema";
-            it.keywords = "about specs kernel hostname cpu uname version acerca equipo";
-            it.value_provider = []() { return read_quick_sys_snapshot().hostname; };
-            index.add(ui::move(it));
-        }
-        {
-            SearchItem it;
-            it.setting_id = "system.memory";
-            it.page_id = "system";
-            it.icon = "desktop";
-            it.title_en = "Memory & zram Swap";
-            it.title_es = "Memoria y swap zram";
-            it.desc_en = "Live RAM and compressed zram usage";
-            it.desc_es = "Uso en vivo de RAM y swap comprimido zram";
-            it.category_en = "System";
-            it.category_es = "Sistema";
-            it.keywords = "ram memory swap zram meminfo memoria";
-            it.value_provider = []() { return format_mib(read_quick_sys_snapshot().mem_total_kb); };
-            index.add(ui::move(it));
-        }
-        {
-            SearchItem it;
-            it.setting_id = "system.config";
-            it.page_id = "system";
-            it.icon = "settings";
-            it.title_en = "Configuration File & Sandbox";
-            it.title_es = "Archivo de configuración y sandbox";
-            it.desc_en = "Inspect where Brisa Settings persists configuration";
-            it.desc_es = "Ver dónde Brisa Settings guarda la configuración";
-            it.category_en = "System";
-            it.category_es = "Sistema";
-            it.keywords = "config ini settings.conf sandbox runtime path ruta";
-            index.add(ui::move(it));
-        }
-    }
-
-    ui::Widget *find_setting_widget(const char *setting_id) override {
-        if (!setting_id) return nullptr;
-        if (strcmp(setting_id, "system.about") == 0) return about_card_;
-        if (strcmp(setting_id, "system.memory") == 0) return mem_exp_;
-        if (strcmp(setting_id, "system.config") == 0) return cfg_exp_;
-        return nullptr;
-    }
-
-    void set_setting_highlight(const char *setting_id, float strength) override {
-        if (!setting_id) return;
-        if (strcmp(setting_id, "system.about") == 0 && about_card_) {
-            about_card_->set_highlight(strength);
-        } else if (strcmp(setting_id, "system.memory") == 0 && mem_exp_) {
-            mem_exp_->set_highlight(strength);
-        } else if (strcmp(setting_id, "system.config") == 0 && cfg_exp_) {
-            cfg_exp_->set_highlight(strength);
-        }
-    }
-
-    void refresh_locale() override {
-        if (!sec_about_) return;
-        sec_about_->set_title(loc_str("About This Device", "Acerca de este equipo"));
-        if (copy_btn_) copy_btn_->set_label(loc_str("Copy specs", "Copiar datos"));
-        sec_mem_->set_title(loc_str("Memory & Swap", "Memoria y swap"));
-        mem_exp_->set_title(loc_str("Memory Usage", "Uso de memoria"));
-        mem_exp_->set_subtitle(loc_str("Live readout from /proc/meminfo",
-                                       "Lectura en vivo desde /proc/meminfo"));
-        sec_cfg_->set_title(loc_str("Configuration Storage", "Almacenamiento de ajustes"));
-        cfg_exp_->set_title(loc_str("Settings Persistence", "Persistencia de ajustes"));
-        cfg_exp_->set_subtitle(loc_str("Atomic INI configuration and runtime sync paths",
-                                       "Configuración INI atómica y rutas de sincronización"));
-        on_refresh();
-    }
-
-  private:
-    PageContext *ctx_ = nullptr;
-    SectionHeader *sec_about_ = nullptr;
-    SettingCard *about_card_ = nullptr;
-    ui::Button *copy_btn_ = nullptr;
-    SectionHeader *sec_mem_ = nullptr;
-    ExpanderCard *mem_exp_ = nullptr;
-    UsageBar *ram_bar_ = nullptr;
-    UsageBar *swap_bar_ = nullptr;
-    SectionHeader *sec_cfg_ = nullptr;
-    ExpanderCard *cfg_exp_ = nullptr;
-    ui::Label *cfg_path_lbl_ = nullptr;
-    ui::Label *rt_path_lbl_ = nullptr;
-};
-
-/* ---------------- 3. PersonalizationPage ---------------- */
+/* ---------------- 2. PersonalizationPage ---------------- */
 
 class PersonalizationPage : public SettingsPage {
   public:
@@ -1568,7 +1330,6 @@ class AccessibilityPage : public SettingsPage {
 
 void register_stage1_pages(PageRegistry &registry) {
     registry.register_page(new HomePage());
-    registry.register_page(new SystemPage());
     registry.register_page(new PersonalizationPage());
     registry.register_page(new TimeLangPage());
     registry.register_page(new AccessibilityPage());
