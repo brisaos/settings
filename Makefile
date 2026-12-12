@@ -39,6 +39,7 @@ SRCS      := $(CORE_SRCS) $(APP_SRCS)
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/%.o,$(CORE_SRCS))
 APP_OBJS  := $(patsubst src/%.cpp,$(BUILD_DIR)/%.o,$(APP_SRCS))
 OBJS      := $(CORE_OBJS) $(APP_OBJS)
+DEPS      := $(OBJS:.o=.d) $(GFX_OBJS:.o=.d)
 
 .PHONY: all unit-test check install clean
 
@@ -48,11 +49,11 @@ $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR) $(BUILD_DIR)/ui_kit $(BUILD_DIR)/backend $(BUILD_DIR)/pages
 
 $(BUILD_DIR)/gfx_%.o: $(BRISA_OS_DIR)/src/gfx/%.cpp | $(BUILD_DIR)
-	$(MUSL_CXX) $(CXXFLAGS) $(INC_FLAGS) -c $< -o $@
+	$(MUSL_CXX) $(CXXFLAGS) -MMD -MP $(INC_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
 	mkdir -p $(dir $@)
-	$(MUSL_CXX) $(CXXFLAGS) $(INC_FLAGS) -c $< -o $@
+	$(MUSL_CXX) $(CXXFLAGS) -MMD -MP $(INC_FLAGS) -c $< -o $@
 
 $(BUILD_DIR)/settings: $(OBJS) $(GFX_OBJS) $(OS_BUILD)/libui.a
 	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections $(OBJS) $(LIBS) -o $@
@@ -79,3 +80,5 @@ check:
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+-include $(DEPS)
