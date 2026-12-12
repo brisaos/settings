@@ -32,7 +32,7 @@ LIBS     := $(OS_BUILD)/libui.a \
             $(OS_BUILD)/imagelibs/lib/libjpeg.a \
             -lm
 
-CORE_SRCS :=
+CORE_SRCS := src/i18n_local.cpp src/config_store.cpp
 APP_SRCS  :=
 SRCS      := $(CORE_SRCS) $(APP_SRCS)
 

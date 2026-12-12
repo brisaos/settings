@@ -21,7 +21,7 @@ Native modular system settings application for **BrisaOS** (Roadmap task **11.3*
 
 ### Stage 1 — Foundations, Modular Core, Fluent UI Kit & Navigation Shell
 - [x] **1.1** Repository scaffold: local Git repo, `Makefile`, `.gitignore`, `.gitattributes`, `share/apps/settings.app`, `README.md`, and `ROADMAP.md`.
-- [ ] **1.2** Bilingual `en`/`es` helper (`src/i18n_local.*`), atomic INI `ConfigStore` (`src/config_store.*`) with `$XDG_RUNTIME_DIR` compatibility mirror and `--sandbox` path isolation, plus initial host unit tests.
+- [x] **1.2** Bilingual `en`/`es` helper (`src/i18n_local.*`), atomic INI `ConfigStore` (`src/config_store.*`) with `$XDG_RUNTIME_DIR` compatibility mirror and `--sandbox` path isolation, plus initial host unit tests.
 - [ ] **1.3** Modular `PageRegistry` (`src/page_registry.*`) with `is_available()` feature gating and Back/Forward history stack, plus universal bilingual `SearchIndex` (`src/search_index.*`) with accent-folding, technical synonyms, relevance ranking, and live value providers.
 - [ ] **1.4** Reusable Fluent Settings UI Kit (`src/ui_kit/setting_cards.*`): `MicaRoot`, `SectionHeader`, `StatusPill`, `UsageBar`, `SettingCard` (with animated search highlight pulse), `ActionRow`, `ExpanderCard`, and `ToastBanner` (with Undo).
 - [ ] **1.5** Responsive `NavSidebar` (236 px full rail <-> 56 px compact rail), `HeaderBar` (Back/Forward, clickable Breadcrumbs, Refresh, quick theme toggle), and `SearchPalette` (`Ctrl+K` Acrylic command overlay) (`src/ui_kit/nav_shell.*`).

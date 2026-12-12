@@ -1,0 +1,488 @@
+#include "config_store.hpp"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace settings {
+
+namespace {
+
+bool mkdir_recursive(const char *dir) {
+    if (!dir || !dir[0]) {
+        return false;
+    }
+    char buf[512];
+    size_t len = strlen(dir);
+    if (len >= sizeof(buf)) {
+        return false;
+    }
+    memcpy(buf, dir, len + 1);
+    while (len > 1 && buf[len - 1] == '/') {
+        buf[--len] = '\0';
+    }
+    for (char *p = buf + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            if (mkdir(buf, 0755) < 0 && errno != EEXIST) {
+                return false;
+            }
+            *p = '/';
+        }
+    }
+    if (mkdir(buf, 0755) < 0 && errno != EEXIST) {
+        return false;
+    }
+    return true;
+}
+
+bool is_valid_key(const char *k) {
+    if (!k || !k[0]) {
+        return false;
+    }
+    for (const char *p = k; *p; p++) {
+        char c = *p;
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+ui::String escape_value(const char *v) {
+    ui::String out;
+    if (!v) {
+        return out;
+    }
+    out.reserve(strlen(v) + 8);
+    for (const char *p = v; *p; p++) {
+        if (*p == '\\') {
+            out.append("\\\\");
+        } else if (*p == '\n') {
+            out.append("\\n");
+        } else if (*p == '\r') {
+            continue;
+        } else {
+            out.push_back(*p);
+        }
+    }
+    return out;
+}
+
+ui::String unescape_value(const char *v) {
+    ui::String out;
+    if (!v) {
+        return out;
+    }
+    out.reserve(strlen(v) + 1);
+    for (const char *p = v; *p; p++) {
+        if (*p == '\\' && p[1] != '\0') {
+            p++;
+            if (*p == 'n') {
+                out.push_back('\n');
+            } else if (*p == 't') {
+                out.push_back('\t');
+            } else {
+                out.push_back(*p);
+            }
+        } else {
+            out.push_back(*p);
+        }
+    }
+    return out;
+}
+
+char *trim_inplace(char *s) {
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') {
+        s++;
+    }
+    size_t len = strlen(s);
+    while (len > 0 &&
+           (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) {
+        s[--len] = '\0';
+    }
+    return s;
+}
+
+} // namespace
+
+ConfigStore::ConfigStore() {
+    init_default_paths();
+}
+
+void ConfigStore::init_default_paths() {
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/') {
+        config_path_ = ui::String::format("%s/.config/brisa/settings.conf", home);
+    } else {
+        config_path_ = "/etc/brisa/settings.conf";
+    }
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    if (rt && rt[0] == '/') {
+        runtime_dir_ = rt;
+    } else {
+        runtime_dir_ = "/tmp";
+    }
+}
+
+void ConfigStore::set_sandbox_dir(const char *dir) {
+    if (!dir || !dir[0]) {
+        sandbox_dir_.clear();
+        init_default_paths();
+        return;
+    }
+    sandbox_dir_ = dir;
+    while (sandbox_dir_.size() > 1 && sandbox_dir_[sandbox_dir_.size() - 1] == '/') {
+        sandbox_dir_.erase(sandbox_dir_.size() - 1, 1);
+    }
+    config_path_ = ui::String::format("%s/config/settings.conf", sandbox_dir_.c_str());
+    runtime_dir_ = ui::String::format("%s/run", sandbox_dir_.c_str());
+}
+
+ui::String ConfigStore::resolve_system_path(const char *abs_path) const {
+    if (!abs_path || !abs_path[0]) {
+        return ui::String();
+    }
+    if (sandbox_dir_.empty()) {
+        return ui::String(abs_path);
+    }
+    const char *rel = abs_path;
+    while (*rel == '/') {
+        rel++;
+    }
+    if (*rel == '\0') {
+        return sandbox_dir_;
+    }
+    return ui::String::format("%s/%s", sandbox_dir_.c_str(), rel);
+}
+
+bool ConfigStore::ensure_parent_dirs(const char *file_path) {
+    if (!file_path || !file_path[0]) {
+        return false;
+    }
+    const char *slash = strrchr(file_path, '/');
+    if (!slash || slash == file_path) {
+        return true;
+    }
+    ui::String dir(file_path, static_cast<size_t>(slash - file_path));
+    return mkdir_recursive(dir.c_str());
+}
+
+bool ConfigStore::write_file_atomic(const char *path, const char *content, size_t len) {
+    if (!path || !path[0] || !content) {
+        return false;
+    }
+    if (!ensure_parent_dirs(path)) {
+        return false;
+    }
+    ui::String tmp = ui::String::format("%s.tmp.%d", path, static_cast<int>(getpid()));
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        return false;
+    }
+    size_t written = 0;
+    while (written < len) {
+        ssize_t n = write(fd, content + written, len - written);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            close(fd);
+            unlink(tmp.c_str());
+            return false;
+        }
+        written += static_cast<size_t>(n);
+    }
+    fsync(fd);
+    if (close(fd) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    if (rename(tmp.c_str(), path) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool ConfigStore::is_brisa_os_runtime() {
+    return access("/etc/services.d/desktop.conf", F_OK) == 0 ||
+           access("/etc/services.d/compositor.conf", F_OK) == 0 ||
+           access("/run/net/ctl", F_OK) == 0;
+}
+
+int32_t ConfigStore::find_index(const char *key) const {
+    if (!key || !key[0]) {
+        return -1;
+    }
+    for (size_t i = 0; i < entries_.size(); i++) {
+        if (entries_[i].key == key) {
+            return static_cast<int32_t>(i);
+        }
+    }
+    return -1;
+}
+
+bool ConfigStore::load() {
+    if (config_path_.empty()) {
+        return false;
+    }
+    FILE *f = fopen(config_path_.c_str(), "r");
+    if (!f) {
+        return false;
+    }
+    entries_.clear();
+    char line[1024];
+    while (fgets(line, sizeof(line), f)) {
+        char *p = trim_inplace(line);
+        if (*p == '\0' || *p == '#' || *p == ';') {
+            continue;
+        }
+        char *eq = strchr(p, '=');
+        if (!eq) {
+            continue;
+        }
+        *eq = '\0';
+        char *k = trim_inplace(p);
+        char *v = trim_inplace(eq + 1);
+        if (!is_valid_key(k)) {
+            continue;
+        }
+        ui::String decoded = unescape_value(v);
+        set_string(k, decoded.c_str());
+    }
+    fclose(f);
+    return true;
+}
+
+ui::String ConfigStore::serialize_ini() const {
+    ui::String out("# BrisaOS Settings Configuration\n");
+    for (size_t i = 0; i < entries_.size(); i++) {
+        ui::String esc = escape_value(entries_[i].value.c_str());
+        out.append(entries_[i].key);
+        out.append(" = ");
+        out.append(esc);
+        out.push_back('\n');
+    }
+    return out;
+}
+
+void ConfigStore::sync_runtime_compat_files() const {
+    if (runtime_dir_.empty()) {
+        return;
+    }
+    ui::String ini = serialize_ini();
+    ui::String rt_conf = ui::String::format("%s/brisa-settings.conf", runtime_dir_.c_str());
+    write_file_atomic(rt_conf.c_str(), ini.c_str(), ini.size());
+
+    if (has_key("appearance.theme")) {
+        ui::ThemeMode mode = ui::ThemeMode::Light;
+        ui::String raw = get_string("appearance.theme", "light");
+        if (parse_theme_mode(raw.c_str(), &mode)) {
+            ui::String body = ui::String::format("%s\n", theme_mode_name(mode));
+            ui::String p = ui::String::format("%s/theme.conf", runtime_dir_.c_str());
+            write_file_atomic(p.c_str(), body.c_str(), body.size());
+        }
+    }
+    if (has_key("display.brightness")) {
+        int32_t br = ui::clamp(get_int("display.brightness", 80), 0, 100);
+        ui::String body = ui::String::format("brightness=%d\n", br);
+        ui::String p = ui::String::format("%s/display.conf", runtime_dir_.c_str());
+        write_file_atomic(p.c_str(), body.c_str(), body.size());
+    }
+    if (has_key("audio.volume") || has_key("audio.muted")) {
+        int32_t vol = ui::clamp(get_int("audio.volume", 70), 0, 100);
+        bool muted = get_bool("audio.muted", false);
+        ui::String body = ui::String::format("volume=%d\nmuted=%d\n", vol, muted ? 1 : 0);
+        ui::String p = ui::String::format("%s/audio.conf", runtime_dir_.c_str());
+        write_file_atomic(p.c_str(), body.c_str(), body.size());
+    }
+}
+
+bool ConfigStore::save() const {
+    if (config_path_.empty()) {
+        return false;
+    }
+    ui::String ini = serialize_ini();
+    if (!write_file_atomic(config_path_.c_str(), ini.c_str(), ini.size())) {
+        return false;
+    }
+    sync_runtime_compat_files();
+    return true;
+}
+
+bool ConfigStore::has_key(const char *key) const {
+    return find_index(key) >= 0;
+}
+
+bool ConfigStore::remove_key(const char *key) {
+    int32_t idx = find_index(key);
+    if (idx < 0) {
+        return false;
+    }
+    entries_.erase(static_cast<size_t>(idx));
+    return true;
+}
+
+ui::String ConfigStore::get_string(const char *key, const char *fallback) const {
+    int32_t idx = find_index(key);
+    if (idx < 0) {
+        return ui::String(fallback ? fallback : "");
+    }
+    return entries_[static_cast<size_t>(idx)].value;
+}
+
+bool ConfigStore::set_string(const char *key, const char *value) {
+    if (!is_valid_key(key)) {
+        return false;
+    }
+    int32_t idx = find_index(key);
+    if (idx >= 0) {
+        entries_[static_cast<size_t>(idx)].value = value ? value : "";
+        return true;
+    }
+    Entry e;
+    e.key = key;
+    e.value = value ? value : "";
+    return entries_.push_back(ui::move(e));
+}
+
+bool ConfigStore::get_bool(const char *key, bool fallback) const {
+    int32_t idx = find_index(key);
+    if (idx < 0) {
+        return fallback;
+    }
+    const char *v = entries_[static_cast<size_t>(idx)].value.c_str();
+    if (strcmp(v, "true") == 0 || strcmp(v, "1") == 0 || strcmp(v, "yes") == 0 ||
+        strcmp(v, "on") == 0) {
+        return true;
+    }
+    if (strcmp(v, "false") == 0 || strcmp(v, "0") == 0 || strcmp(v, "no") == 0 ||
+        strcmp(v, "off") == 0) {
+        return false;
+    }
+    return fallback;
+}
+
+bool ConfigStore::set_bool(const char *key, bool value) {
+    return set_string(key, value ? "true" : "false");
+}
+
+int32_t ConfigStore::get_int(const char *key, int32_t fallback) const {
+    int32_t idx = find_index(key);
+    if (idx < 0) {
+        return fallback;
+    }
+    const char *v = entries_[static_cast<size_t>(idx)].value.c_str();
+    char *end = nullptr;
+    long n = strtol(v, &end, 10);
+    if (!end || end == v || *end != '\0') {
+        return fallback;
+    }
+    return static_cast<int32_t>(n);
+}
+
+bool ConfigStore::set_int(const char *key, int32_t value) {
+    ui::String s = ui::String::format("%d", value);
+    return set_string(key, s.c_str());
+}
+
+float ConfigStore::get_float(const char *key, float fallback) const {
+    int32_t idx = find_index(key);
+    if (idx < 0) {
+        return fallback;
+    }
+    const char *v = entries_[static_cast<size_t>(idx)].value.c_str();
+    char *end = nullptr;
+    float f = strtof(v, &end);
+    if (!end || end == v || *end != '\0') {
+        return fallback;
+    }
+    return f;
+}
+
+bool ConfigStore::set_float(const char *key, float value) {
+    ui::String s = ui::String::format("%.2f", static_cast<double>(value));
+    return set_string(key, s.c_str());
+}
+
+gfx::Color ConfigStore::get_color(const char *key, gfx::Color fallback) const {
+    int32_t idx = find_index(key);
+    if (idx < 0) {
+        return fallback;
+    }
+    gfx::Color parsed = fallback;
+    if (!parse_hex_color(entries_[static_cast<size_t>(idx)].value.c_str(), &parsed)) {
+        return fallback;
+    }
+    return parsed;
+}
+
+bool ConfigStore::set_color(const char *key, gfx::Color color) {
+    ui::String hex = format_hex_color(color);
+    return set_string(key, hex.c_str());
+}
+
+bool ConfigStore::parse_hex_color(const char *s, gfx::Color *out) {
+    if (!s || !out) {
+        return false;
+    }
+    if (s[0] == '#') {
+        s++;
+    }
+    if (strlen(s) != 6) {
+        return false;
+    }
+    char *end = nullptr;
+    unsigned long v = strtoul(s, &end, 16);
+    if (!end || *end != '\0') {
+        return false;
+    }
+    *out = gfx::Color::rgb(static_cast<uint8_t>((v >> 16) & 0xffu),
+                           static_cast<uint8_t>((v >> 8) & 0xffu),
+                           static_cast<uint8_t>(v & 0xffu));
+    return true;
+}
+
+ui::String ConfigStore::format_hex_color(gfx::Color c) {
+    return ui::String::format("#%02x%02x%02x", c.r, c.g, c.b);
+}
+
+bool ConfigStore::parse_theme_mode(const char *s, ui::ThemeMode *out) {
+    if (!s || !out) {
+        return false;
+    }
+    if (strcmp(s, "light") == 0) {
+        *out = ui::ThemeMode::Light;
+        return true;
+    }
+    if (strcmp(s, "dark") == 0) {
+        *out = ui::ThemeMode::Dark;
+        return true;
+    }
+    if (strcmp(s, "hc") == 0 || strcmp(s, "high-contrast") == 0) {
+        *out = ui::ThemeMode::HighContrast;
+        return true;
+    }
+    return false;
+}
+
+const char *ConfigStore::theme_mode_name(ui::ThemeMode m) {
+    switch (m) {
+    case ui::ThemeMode::Dark:
+        return "dark";
+    case ui::ThemeMode::HighContrast:
+        return "hc";
+    case ui::ThemeMode::Light:
+    default:
+        return "light";
+    }
+}
+
+} // namespace settings
