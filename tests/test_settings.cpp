@@ -3,6 +3,7 @@
 #include "layout.hpp"
 #include "page_registry.hpp"
 #include "search_index.hpp"
+#include "ui_kit/nav_shell.hpp"
 #include "ui_kit/setting_cards.hpp"
 #include "widgets.hpp"
 
@@ -339,6 +340,138 @@ void test_ui_kit_cards_and_render() {
     printf("[PASS] test_ui_kit_cards_and_render\n");
 }
 
+void test_nav_shell_and_search_palette() {
+    ui::WidgetHost host;
+    auto *root = new settings::MicaRoot();
+
+    auto *nav = new settings::NavSidebar();
+    ui::Vec<settings::NavItem> nav_items;
+    nav_items.push_back(settings::NavItem{"home", "home", "Home", settings::NavDot::None});
+    nav_items.push_back(
+        settings::NavItem{"personalization", "star", "Personalization", settings::NavDot::Accent});
+    nav_items.push_back(
+        settings::NavItem{"accessibility", "accessibility", "Accessibility", settings::NavDot::Success});
+    nav->set_items(nav_items);
+    nav->set_active_id("home");
+    nav->set_sandboxed(true);
+
+    ui::String selected_page;
+    nav->on_select_page = [&selected_page](const char *pid) { selected_page = pid; };
+
+    auto *right_col = new ui::Column();
+    right_col->set_flex(1.0f);
+    right_col->set_cross_align(ui::Align::Stretch);
+
+    auto *hdr = new settings::HeaderBar();
+    hdr->set_nav_enabled(true, false);
+    hdr->set_breadcrumbs("Personalization", "Accent Color");
+    hdr->set_subtitle("Theme, accent color, and desktop backdrop");
+    int back_count = 0;
+    int crumb_count = 0;
+    hdr->on_back = [&back_count]() { back_count++; };
+    hdr->on_crumb_root = [&crumb_count]() { crumb_count++; };
+    right_col->add_child(hdr);
+
+    root->add_child(nav);
+    root->add_child(right_col);
+    host.set_root(root, true);
+    host.layout(900, 620);
+
+    assert(!nav->is_compact());
+    assert(nav->bounds().w == settings::NavSidebar::FULL_WIDTH);
+
+    /* Responsive collapse toggles width cleanly. */
+    nav->set_compact(true);
+    host.layout(640, 500);
+    assert(nav->is_compact());
+    assert(nav->bounds().w == settings::NavSidebar::COMPACT_WIDTH);
+    nav->set_compact(false);
+    host.layout(900, 620);
+
+    /* Keyboard Down moves active sidebar selection. */
+    ui::KeyEvent kdown;
+    kdown.kind = ui::KeyEventKind::Down;
+    kdown.keycode = KEY_DOWN;
+    assert(nav->on_key(kdown));
+    assert(selected_page == "personalization");
+
+    /* HeaderBar Back button click. */
+    ui::PointerEvent bclick;
+    bclick.kind = ui::PointerEventKind::Down;
+    bclick.button = ui::MouseButton::Left;
+    bclick.x = hdr->bounds().x + 24;
+    bclick.y = hdr->bounds().y + hdr->bounds().h / 2;
+    assert(hdr->on_pointer(bclick));
+    assert(back_count == 1);
+
+    /* SearchPalette Ctrl+K modal flow: query -> Down -> Enter -> callback fires & closes. */
+    settings::SearchIndex index;
+    {
+        settings::SearchItem a;
+        a.setting_id = "appearance.theme";
+        a.page_id = "personalization";
+        a.icon = "moon";
+        a.title_en = "Theme Mode";
+        a.title_es = "Modo de tema";
+        a.category_en = "Personalization";
+        a.category_es = "Personalización";
+        a.keywords = "dark light theme";
+        a.value_provider = []() { return ui::String("Light"); };
+        index.add(ui::move(a));
+
+        settings::SearchItem b;
+        b.setting_id = "a11y.high_contrast";
+        b.page_id = "accessibility";
+        b.icon = "accessibility";
+        b.title_en = "High Contrast";
+        b.title_es = "Alto contraste";
+        b.category_en = "Accessibility";
+        b.category_es = "Accesibilidad";
+        b.keywords = "theme hc contrast";
+        b.value_provider = []() { return ui::String("Off"); };
+        index.add(ui::move(b));
+    }
+
+    settings::SearchPalette palette;
+    palette.set_index(&index);
+    ui::String jumped_page;
+    ui::String jumped_setting;
+    palette.on_select_result = [&jumped_page, &jumped_setting](const char *pid, const char *sid) {
+        jumped_page = pid;
+        jumped_setting = sid;
+    };
+
+    palette.open(&host);
+    host.layout(900, 620);
+    assert(palette.is_open());
+    assert(palette.result_count() == 2);
+
+    palette.set_query("theme");
+    assert(palette.result_count() == 2);
+    assert(palette.selected_index() == 0);
+
+    /* Render palette overlay onto offscreen buffer to verify no crashes or bad clips. */
+    auto *px = static_cast<uint32_t *>(calloc(900u * 620u, sizeof(uint32_t)));
+    assert(px != nullptr);
+    gfx::Canvas canvas(px, 900, 620);
+    host.paint(canvas, gfx::Rect{0, 0, 900, 620}, 120u);
+    free(px);
+
+    /* Dispatch KEY_DOWN then KEY_ENTER through WidgetHost modal focus routing. */
+    assert(host.dispatch_key(kdown));
+    assert(palette.selected_index() == 1);
+
+    ui::KeyEvent kenter;
+    kenter.kind = ui::KeyEventKind::Down;
+    kenter.keycode = KEY_ENTER;
+    assert(host.dispatch_key(kenter));
+    assert(!palette.is_open());
+    assert(jumped_page == "accessibility");
+    assert(jumped_setting == "a11y.high_contrast");
+
+    printf("[PASS] test_nav_shell_and_search_palette\n");
+}
+
 } // namespace
 
 int main() {
@@ -346,6 +479,7 @@ int main() {
     test_config_store_and_sandbox();
     test_page_registry_and_search();
     test_ui_kit_cards_and_render();
+    test_nav_shell_and_search_palette();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }
