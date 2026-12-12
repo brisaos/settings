@@ -1411,6 +1411,52 @@ void test_time_locale_backend() {
     assert(cats[0].code == "en" && cats[0].string_count == 2);
     assert(cats[1].code == "es" && cats[1].string_count == 1);
 
+    /* Dirty-tracked compat files must not clobber unrelated runtime files. */
+    {
+        char rt_dir[] = "/tmp/brisa_cfg_dirty_XXXXXX";
+        assert(mkdtemp(rt_dir) != nullptr);
+        ui::String cfg_p = ui::String::format("%s/settings.conf", rt_dir);
+        ui::String theme_p = ui::String::format("%s/theme.conf", rt_dir);
+        ui::String disp_p = ui::String::format("%s/display.conf", rt_dir);
+        ui::String audio_p = ui::String::format("%s/audio.conf", rt_dir);
+
+        write_text_file(theme_p.c_str(), "dark\n");
+        write_text_file(disp_p.c_str(), "scale_pct=150\n");
+        write_text_file(audio_p.c_str(), "volume=65\n");
+
+        settings::ConfigStore c2;
+        c2.set_config_path(cfg_p.c_str());
+        c2.set_runtime_dir(rt_dir);
+        c2.load();
+        c2.set_string("appearance.accent", "#ff5500");
+        assert(c2.save());
+
+        /* Unchanged compat files remain untouched. */
+        FILE *tf = fopen(theme_p.c_str(), "r");
+        assert(tf != nullptr);
+        char buf[64] = {};
+        assert(fgets(buf, sizeof(buf), tf) != nullptr);
+        fclose(tf);
+        assert(strcmp(buf, "dark\n") == 0);
+
+        /* Explicitly updating a tracked group writes that compat file. */
+        c2.set_string("appearance.theme", "light");
+        assert(c2.save());
+        tf = fopen(theme_p.c_str(), "r");
+        assert(tf != nullptr);
+        memset(buf, 0, sizeof(buf));
+        assert(fgets(buf, sizeof(buf), tf) != nullptr);
+        fclose(tf);
+        assert(strcmp(buf, "light\n") == 0);
+
+        /* Switching High Contrast on and off preserves custom accent color. */
+        ui::set_theme(ui::ThemeMode::Dark, gfx::Color::rgb(0x11, 0x99, 0x44));
+        assert(ui::active_theme().accent.to_argb() == gfx::Color::rgb(0x11, 0x99, 0x44).to_argb());
+        ui::set_theme(ui::ThemeMode::HighContrast);
+        ui::set_theme(ui::ThemeMode::Dark);
+        assert(ui::active_theme().accent.to_argb() == gfx::Color::rgb(0x11, 0x99, 0x44).to_argb());
+    }
+
     printf("[PASS] test_time_locale_backend\n");
 }
 

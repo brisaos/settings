@@ -392,6 +392,7 @@ class HomePage : public SettingsPage {
         ui::set_theme(next);
         if (ctx_ && ctx_->config) {
             ctx_->config->set_string("appearance.theme", ConfigStore::theme_mode_name(next));
+            ctx_->config->set_string("appearance.last_base_theme", ConfigStore::theme_mode_name(next));
             ctx_->config->save();
         }
         if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
@@ -408,6 +409,10 @@ class HomePage : public SettingsPage {
                 }
                 if (ctx_ && ctx_->config) {
                     ctx_->config->set_string("appearance.theme", ConfigStore::theme_mode_name(prev));
+                    if (prev != ui::ThemeMode::HighContrast) {
+                        ctx_->config->set_string("appearance.last_base_theme",
+                                                 ConfigStore::theme_mode_name(prev));
+                    }
                     ctx_->config->save();
                 }
                 if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
@@ -1042,8 +1047,12 @@ class AccessibilityPage : public SettingsPage {
             if (suppress_) return;
             ui::a11y().set_high_contrast(on);
             if (ctx_ && ctx_->config) {
-                ctx_->config->set_string("appearance.theme",
-                                         ConfigStore::theme_mode_name(ui::active_theme_mode()));
+                ui::ThemeMode cur = ui::active_theme_mode();
+                ctx_->config->set_string("appearance.theme", ConfigStore::theme_mode_name(cur));
+                if (cur != ui::ThemeMode::HighContrast) {
+                    ctx_->config->set_string("appearance.last_base_theme",
+                                             ConfigStore::theme_mode_name(cur));
+                }
                 ctx_->config->save();
             }
             if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();

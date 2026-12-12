@@ -369,13 +369,7 @@ NotifyStatus collect_notify_status(const ConfigStore *cfg, const AppsNotifyPaths
 bool set_dnd_enabled(bool enabled, ConfigStore *cfg) {
     if (!cfg) return false;
     cfg->set_bool("notifications.dnd", enabled);
-    bool ok = cfg->save();
-    if (!cfg->runtime_dir().empty()) {
-        ui::String body = ui::String::format("dnd=%d\n", enabled ? 1 : 0);
-        ui::String p = ui::String::format("%s/notify.conf", cfg->runtime_dir().c_str());
-        ConfigStore::write_file_atomic(p.c_str(), body.c_str(), body.size());
-    }
-    return ok;
+    return cfg->save();
 }
 
 bool send_test_notification(const char *summary, const char *body, const AppsNotifyPaths &paths,

@@ -281,7 +281,7 @@ void ConfigStore::sync_runtime_compat_files() const {
     ui::String rt_conf = ui::String::format("%s/brisa-settings.conf", runtime_dir_.c_str());
     write_file_atomic(rt_conf.c_str(), ini.c_str(), ini.size());
 
-    if (has_key("appearance.theme")) {
+    if (dirty_theme_ && has_key("appearance.theme")) {
         ui::ThemeMode mode = ui::ThemeMode::Light;
         ui::String raw = get_string("appearance.theme", "light");
         if (parse_theme_mode(raw.c_str(), &mode)) {
@@ -289,19 +289,22 @@ void ConfigStore::sync_runtime_compat_files() const {
             ui::String p = ui::String::format("%s/theme.conf", runtime_dir_.c_str());
             write_file_atomic(p.c_str(), body.c_str(), body.size());
         }
+        dirty_theme_ = false;
     }
-    if (has_key("display.brightness")) {
+    if (dirty_display_ && has_key("display.brightness")) {
         int32_t br = ui::clamp(get_int("display.brightness", 80), 0, 100);
         ui::String body = ui::String::format("brightness=%d\n", br);
         ui::String p = ui::String::format("%s/display.conf", runtime_dir_.c_str());
         write_file_atomic(p.c_str(), body.c_str(), body.size());
+        dirty_display_ = false;
     }
-    if (has_key("audio.volume") || has_key("audio.muted")) {
+    if (dirty_audio_ && (has_key("audio.volume") || has_key("audio.muted"))) {
         int32_t vol = ui::clamp(get_int("audio.volume", 70), 0, 100);
         bool muted = get_bool("audio.muted", false);
         ui::String body = ui::String::format("volume=%d\nmuted=%d\n", vol, muted ? 1 : 0);
         ui::String p = ui::String::format("%s/audio.conf", runtime_dir_.c_str());
         write_file_atomic(p.c_str(), body.c_str(), body.size());
+        dirty_audio_ = false;
     }
 }
 
@@ -341,6 +344,13 @@ ui::String ConfigStore::get_string(const char *key, const char *fallback) const 
 bool ConfigStore::set_string(const char *key, const char *value) {
     if (!is_valid_key(key)) {
         return false;
+    }
+    if (strcmp(key, "appearance.theme") == 0) {
+        dirty_theme_ = true;
+    } else if (strcmp(key, "display.brightness") == 0) {
+        dirty_display_ = true;
+    } else if (strcmp(key, "audio.volume") == 0 || strcmp(key, "audio.muted") == 0) {
+        dirty_audio_ = true;
     }
     int32_t idx = find_index(key);
     if (idx >= 0) {

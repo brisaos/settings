@@ -110,17 +110,29 @@ int main(int argc, char **argv) {
         ui::String saved_t = sapp.config().get_string("appearance.theme", "light");
         settings::ConfigStore::parse_theme_mode(saved_t.c_str(), &start_theme);
     }
+    ui::ThemeMode base_theme = ui::ThemeMode::Light;
+    {
+        ui::String saved_base = sapp.config().get_string("appearance.last_base_theme", "light");
+        settings::ConfigStore::parse_theme_mode(saved_base.c_str(), &base_theme);
+        if (base_theme == ui::ThemeMode::HighContrast) base_theme = ui::ThemeMode::Light;
+    }
     if (start_theme == ui::ThemeMode::HighContrast) {
+        ui::set_theme(base_theme);
+        if (opts.has_accent) {
+            ui::set_accent_color(opts.accent);
+        } else if (sapp.config().has_key("appearance.accent")) {
+            ui::set_accent_color(
+                sapp.config().get_color("appearance.accent", ui::active_theme().accent));
+        }
         ui::a11y().set_high_contrast(true);
     } else {
         ui::set_theme(start_theme);
-    }
-
-    if (opts.has_accent) {
-        ui::set_accent_color(opts.accent);
-    } else if (sapp.config().has_key("appearance.accent")) {
-        ui::set_accent_color(
-            sapp.config().get_color("appearance.accent", ui::active_theme().accent));
+        if (opts.has_accent) {
+            ui::set_accent_color(opts.accent);
+        } else if (sapp.config().has_key("appearance.accent")) {
+            ui::set_accent_color(
+                sapp.config().get_color("appearance.accent", ui::active_theme().accent));
+        }
     }
 
     if (opts.lang && opts.lang[0]) {

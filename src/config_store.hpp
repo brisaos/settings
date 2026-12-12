@@ -87,6 +87,9 @@ class ConfigStore {
     ui::String config_path_;
     ui::String runtime_dir_;
     ui::Vec<Entry> entries_;
+    mutable bool dirty_theme_ = false;
+    mutable bool dirty_display_ = false;
+    mutable bool dirty_audio_ = false;
 };
 
 } // namespace settings

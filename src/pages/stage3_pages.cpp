@@ -435,7 +435,11 @@ class PersonalizationPage : public SettingsPage {
         if (!theme_combo_) return;
         state_ = load_personalization_state(ctx_ ? ctx_->config : nullptr);
         state_.theme = ui::active_theme_mode();
-        state_.accent = ui::active_theme().accent;
+        if (state_.theme != ui::ThemeMode::HighContrast) {
+            state_.accent = ui::active_theme().accent;
+        } else if (ctx_ && ctx_->config && ctx_->config->has_key("appearance.accent")) {
+            state_.accent = ctx_->config->get_color("appearance.accent", ui::DEFAULT_ACCENT_LIGHT);
+        }
 
         suppress_ = true;
         theme_combo_->set_selected_index(
@@ -578,7 +582,9 @@ class PersonalizationPage : public SettingsPage {
 
     void persist_wallpaper() {
         state_.theme = ui::active_theme_mode();
-        state_.accent = ui::active_theme().accent;
+        if (state_.theme != ui::ThemeMode::HighContrast) {
+            state_.accent = ui::active_theme().accent;
+        }
         if (ctx_ && ctx_->config) {
             save_personalization_state(ctx_->config, state_);
         }
@@ -590,9 +596,14 @@ class PersonalizationPage : public SettingsPage {
         } else {
             ui::a11y().set_high_contrast(false);
             ui::set_theme(next);
+            state_.accent = ui::active_theme().accent;
         }
         state_.theme = next;
         if (ctx_ && ctx_->config) {
+            if (next != ui::ThemeMode::HighContrast) {
+                ctx_->config->set_string("appearance.last_base_theme",
+                                         ConfigStore::theme_mode_name(next));
+            }
             save_personalization_state(ctx_->config, state_);
         }
         if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
@@ -605,9 +616,14 @@ class PersonalizationPage : public SettingsPage {
                 } else {
                     ui::a11y().set_high_contrast(false);
                     ui::set_theme(prev);
+                    state_.accent = ui::active_theme().accent;
                 }
                 state_.theme = prev;
                 if (ctx_ && ctx_->config) {
+                    if (prev != ui::ThemeMode::HighContrast) {
+                        ctx_->config->set_string("appearance.last_base_theme",
+                                                 ConfigStore::theme_mode_name(prev));
+                    }
                     save_personalization_state(ctx_->config, state_);
                 }
                 if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();

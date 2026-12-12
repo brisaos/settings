@@ -173,6 +173,7 @@ void SettingsApp::init(ui::EventLoop *loop, const char *initial_page) {
         }
         ui::set_theme(next);
         config_.set_string("appearance.theme", ConfigStore::theme_mode_name(next));
+        config_.set_string("appearance.last_base_theme", ConfigStore::theme_mode_name(next));
         config_.save();
         notify_theme_changed();
     };
