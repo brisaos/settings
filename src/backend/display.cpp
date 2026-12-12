@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -343,6 +345,54 @@ bool apply_brightness_percent(int32_t percent, ConfigStore *cfg, BacklightState 
     return true;
 }
 
+bool send_compositor_ctl(const ConfigStore *cfg, const char *cmd, ui::String *out_resp,
+                         const char *sock_override) {
+    if (!cmd || !cmd[0]) return false;
+    if (!sock_override && cfg && cfg->is_sandboxed()) return false;
+
+    ui::String sock_path;
+    if (sock_override && sock_override[0]) {
+        sock_path = sock_override;
+    } else if (cfg && !cfg->runtime_dir().empty()) {
+        sock_path = ui::String::format("%s/compositor-ctl.sock", cfg->runtime_dir().c_str());
+    } else {
+        const char *rt = getenv("XDG_RUNTIME_DIR");
+        sock_path = ui::String::format("%s/compositor-ctl.sock", (rt && rt[0]) ? rt : "/run/user/0");
+    }
+
+    struct sockaddr_un addr{};
+    if (sock_path.size() >= sizeof(addr.sun_path)) return false;
+
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path.c_str());
+    if (connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0) {
+        close(fd);
+        return false;
+    }
+
+    ui::String wire(cmd);
+    if (wire[wire.size() - 1] != '\n') wire.push_back('\n');
+    size_t off = 0;
+    while (off < wire.size()) {
+        ssize_t w = send(fd, wire.c_str() + off, wire.size() - off, 0);
+        if (w <= 0) {
+            close(fd);
+            return false;
+        }
+        off += static_cast<size_t>(w);
+    }
+
+    char resp[256] = {};
+    ssize_t n = recv(fd, resp, sizeof(resp) - 1, 0);
+    close(fd);
+    if (n <= 0) return false;
+    resp[n] = '\0';
+    if (out_resp) *out_resp = resp;
+    return strncmp(resp, "OK", 2) == 0;
+}
+
 bool save_display_scale_preference(ConfigStore *cfg, const char *output_name, int32_t scale_pct) {
     if (!cfg) return false;
     int32_t clamped = ui::clamp(scale_pct, 100, 200);
@@ -351,7 +401,12 @@ bool save_display_scale_preference(ConfigStore *cfg, const char *output_name, in
         ui::String k = ui::String::format("display.scale_%s", output_name);
         cfg->set_int(k.c_str(), clamped);
     }
-    return cfg->save();
+    bool ok = cfg->save();
+    ui::String cmd = ui::String::format("SET_OUTPUT_SCALE %s %d",
+                                        (output_name && output_name[0]) ? output_name : "0",
+                                        clamped);
+    send_compositor_ctl(cfg, cmd.c_str());
+    return ok;
 }
 
 } // namespace settings

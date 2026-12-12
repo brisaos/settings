@@ -1,5 +1,6 @@
 #include "backend/input.hpp"
 
+#include "backend/display.hpp"
 #include "i18n_local.hpp"
 
 #include <dirent.h>
@@ -166,18 +167,23 @@ bool apply_keymap_and_repeat(const InputSettingsState &state, ConfigStore *cfg,
         }
     }
 
-    if (live_exec && (!cfg || !cfg->is_sandboxed()) && paths.loadkeys_bin &&
-        access(paths.loadkeys_bin, X_OK) == 0) {
-        pid_t pid = fork();
-        if (pid == 0) {
-            const char *argv[] = {paths.loadkeys_bin, state.active_keymap.c_str(), nullptr};
-            execv(paths.loadkeys_bin, const_cast<char *const *>(argv));
-            _exit(127);
+    if (live_exec && (!cfg || !cfg->is_sandboxed())) {
+        if (paths.loadkeys_bin && access(paths.loadkeys_bin, X_OK) == 0) {
+            pid_t pid = fork();
+            if (pid == 0) {
+                const char *argv[] = {paths.loadkeys_bin, state.active_keymap.c_str(), nullptr};
+                execv(paths.loadkeys_bin, const_cast<char *const *>(argv));
+                _exit(127);
+            }
+            if (pid > 0) {
+                int st = 0;
+                waitpid(pid, &st, 0);
+            }
         }
-        if (pid > 0) {
-            int st = 0;
-            waitpid(pid, &st, 0);
-        }
+        ui::String kcmd = ui::String::format("SET_KEYMAP %s", state.active_keymap.c_str());
+        send_compositor_ctl(cfg, kcmd.c_str());
+        ui::String rcmd = ui::String::format("SET_REPEAT %d %d", rate, delay);
+        send_compositor_ctl(cfg, rcmd.c_str());
     }
     return true;
 }

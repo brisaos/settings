@@ -25,6 +25,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace {
@@ -1042,6 +1045,39 @@ void test_personalization_and_display_backends() {
     assert(settings::collect_monitors_from_wayland(nullptr).empty());
     ui::Vec<settings::MonitorInfo> fb = settings::fallback_monitors_for_window(1920, 1080, 180u);
     assert(fb.size() == 1 && fb[0].primary && fb[0].logical_w == 1920 && fb[0].scale == 2);
+
+    /* Sandbox must block implicit compositor-ctl calls; explicit override tests Unix IPC. */
+    assert(!settings::send_compositor_ctl(&cfg, "GET_STATE"));
+    ui::String ctl_sock = ui::String::format("%s/ctl.sock", tmp_dir);
+    int srv = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(srv >= 0);
+    struct sockaddr_un caddr{};
+    caddr.sun_family = AF_UNIX;
+    snprintf(caddr.sun_path, sizeof(caddr.sun_path), "%s", ctl_sock.c_str());
+    unlink(ctl_sock.c_str());
+    assert(bind(srv, reinterpret_cast<struct sockaddr *>(&caddr), sizeof(caddr)) == 0);
+    assert(listen(srv, 2) == 0);
+    pid_t cpid = fork();
+    assert(cpid >= 0);
+    if (cpid == 0) {
+        int cfd = accept(srv, nullptr, nullptr);
+        assert(cfd >= 0);
+        char req[128] = {};
+        ssize_t r = recv(cfd, req, sizeof(req) - 1, 0);
+        assert(r > 0 && strncmp(req, "SET_REPEAT 30 250", 17) == 0);
+        const char *ok = "OK repeat=30,250\n";
+        assert(send(cfd, ok, strlen(ok), 0) > 0);
+        close(cfd);
+        close(srv);
+        _exit(0);
+    }
+    ui::String resp;
+    assert(settings::send_compositor_ctl(&cfg, "SET_REPEAT 30 250", &resp, ctl_sock.c_str()));
+    assert(strncmp(resp.c_str(), "OK repeat=30,250", 16) == 0);
+    int cst = 0;
+    assert(waitpid(cpid, &cst, 0) == cpid && WIFEXITED(cst) && WEXITSTATUS(cst) == 0);
+    close(srv);
+    unlink(ctl_sock.c_str());
 
     printf("[PASS] test_personalization_and_display_backends\n");
 }

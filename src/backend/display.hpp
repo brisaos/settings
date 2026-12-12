@@ -63,6 +63,10 @@ bool apply_brightness_percent(int32_t percent, ConfigStore *cfg, BacklightState 
 /* Saves per-output preferred scale factor (%) into ConfigStore + runtime display.conf. */
 bool save_display_scale_preference(ConfigStore *cfg, const char *output_name, int32_t scale_pct);
 
+/* Sends a single-line control command to $XDG_RUNTIME_DIR/compositor-ctl.sock when not sandboxed. */
+bool send_compositor_ctl(const ConfigStore *cfg, const char *cmd, ui::String *out_resp = nullptr,
+                         const char *sock_override = nullptr);
+
 } // namespace settings
 
 #endif
