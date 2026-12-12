@@ -12,6 +12,7 @@
 #include "search_index.hpp"
 #include "settings_app.hpp"
 #include "ui_kit/nav_shell.hpp"
+#include "ui_kit/previews.hpp"
 #include "ui_kit/setting_cards.hpp"
 #include "widgets.hpp"
 
@@ -1012,6 +1013,103 @@ void test_personalization_and_display_backends() {
     printf("[PASS] test_personalization_and_display_backends\n");
 }
 
+void test_ui_kit_previews() {
+    char tmp_dir[] = "/tmp/brisa-settings-prev-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    ui::String svg_path = ui::String::format("%s/bloom.svg", tmp_dir);
+    write_text_file(svg_path.c_str(),
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\">"
+                    "<rect width=\"120\" height=\"80\" fill=\"#205090\"/></svg>");
+
+    ui::WidgetHost host;
+    auto *col = new ui::Column();
+    col->set_gap(10);
+    col->set_cross_align(ui::Align::Stretch);
+
+    auto *preview = new settings::DesktopPreviewCard();
+    preview->set_wallpaper(svg_path.c_str(), settings::WallpaperMode::Fill,
+                           gfx::Color::rgb(28, 72, 118));
+    preview->set_scale_text("150% · 1920x1080");
+    col->add_child(preview);
+
+    gfx::Color picked_accent = gfx::Color::rgb(0, 0, 0);
+    auto *swatches = new settings::AccentSwatchGrid();
+    swatches->on_select = [&picked_accent](gfx::Color c) { picked_accent = c; };
+    col->add_child(swatches);
+
+    ui::Vec<settings::WallpaperEntry> wp_list;
+    settings::WallpaperEntry e0;
+    e0.id = "theme-default";
+    e0.name = "Brisa Bloom";
+    e0.is_builtin = true;
+    wp_list.push_back(ui::move(e0));
+    settings::WallpaperEntry e1;
+    e1.id = "bloom.svg";
+    e1.name = "Bloom SVG";
+    e1.path = svg_path;
+    e1.is_svg = true;
+    wp_list.push_back(ui::move(e1));
+
+    ui::String picked_wp;
+    auto *gallery = new settings::WallpaperGallery();
+    gallery->set_entries(wp_list);
+    gallery->on_select = [&picked_wp](const settings::WallpaperEntry &e) { picked_wp = e.id; };
+    col->add_child(gallery);
+
+    ui::Vec<settings::MonitorInfo> mons;
+    settings::MonitorInfo m1;
+    m1.name = "eDP-1";
+    m1.logical_x = 0; m1.logical_y = 0; m1.logical_w = 1920; m1.logical_h = 1080;
+    m1.mode_w = 1920; m1.mode_h = 1080; m1.refresh_mhz = 60000; m1.scale = 1; m1.primary = true;
+    mons.push_back(ui::move(m1));
+    settings::MonitorInfo m2;
+    m2.name = "HDMI-A-1";
+    m2.logical_x = 1920; m2.logical_y = 0; m2.logical_w = 2560; m2.logical_h = 1440;
+    m2.mode_w = 2560; m2.mode_h = 1440; m2.refresh_mhz = 75000; m2.scale = 1; m2.primary = false;
+    mons.push_back(ui::move(m2));
+
+    int32_t sel_mon = -1;
+    auto *mmap = new settings::MonitorMapWidget();
+    mmap->set_monitors(mons);
+    mmap->on_select = [&sel_mon](int32_t idx) { sel_mon = idx; };
+    col->add_child(mmap);
+
+    host.set_root(col, true);
+    host.layout(760, 720);
+
+    /* Pointer click on 2nd accent swatch and keyboard selection in gallery + monitor map. */
+    ui::PointerEvent click;
+    click.kind = ui::PointerEventKind::Down;
+    click.button = ui::MouseButton::Left;
+    click.x = swatches->bounds().x + 46 + 10;
+    click.y = swatches->bounds().y + 18;
+    assert(swatches->on_pointer(click));
+    assert(picked_accent.r == 0 && picked_accent.g == 131);
+
+    ui::KeyEvent kr;
+    kr.kind = ui::KeyEventKind::Down;
+    kr.keycode = KEY_RIGHT;
+    assert(gallery->on_key(kr));
+    assert(picked_wp == "bloom.svg");
+    assert(mmap->on_key(kr));
+    assert(sel_mon == 1);
+
+    auto *fb = static_cast<uint32_t *>(calloc(760u * 720u, sizeof(uint32_t)));
+    assert(fb != nullptr);
+    gfx::Canvas c(fb, 760, 720);
+    ui::set_theme(ui::ThemeMode::Light);
+    host.paint(c, gfx::Rect{0, 0, 760, 720}, 120u);
+    uint32_t p_light = fb[preview->bounds().y * 760 + preview->bounds().x + 40];
+    ui::set_theme(ui::ThemeMode::Dark);
+    host.paint(c, gfx::Rect{0, 0, 760, 720}, 120u);
+    uint32_t p_dark = fb[preview->bounds().y * 760 + preview->bounds().x + 40];
+    assert(p_light != p_dark);
+    free(fb);
+
+    ui::set_theme(ui::ThemeMode::Light);
+    printf("[PASS] test_ui_kit_previews\n");
+}
+
 } // namespace
 
 int main() {
@@ -1026,6 +1124,7 @@ int main() {
     test_storage_backend();
     test_services_and_auth_backends();
     test_personalization_and_display_backends();
+    test_ui_kit_previews();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }

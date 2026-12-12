@@ -32,7 +32,7 @@ LIBS     := $(OS_BUILD)/libui.a \
             $(OS_BUILD)/imagelibs/lib/libjpeg.a \
             -lm
 
-CORE_SRCS := src/i18n_local.cpp src/config_store.cpp src/search_index.cpp src/page_registry.cpp src/backend/sys_info.cpp src/backend/storage.cpp src/backend/services.cpp src/backend/auth.cpp src/backend/personalization.cpp src/backend/display.cpp src/ui_kit/setting_cards.cpp src/ui_kit/nav_shell.cpp src/pages/core_pages.cpp src/pages/stage2_pages.cpp src/settings_app.cpp
+CORE_SRCS := src/i18n_local.cpp src/config_store.cpp src/search_index.cpp src/page_registry.cpp src/backend/sys_info.cpp src/backend/storage.cpp src/backend/services.cpp src/backend/auth.cpp src/backend/personalization.cpp src/backend/display.cpp src/ui_kit/setting_cards.cpp src/ui_kit/nav_shell.cpp src/ui_kit/previews.cpp src/pages/core_pages.cpp src/pages/stage2_pages.cpp src/settings_app.cpp
 APP_SRCS  := src/main.cpp
 SRCS      := $(CORE_SRCS) $(APP_SRCS)
 
