@@ -23,6 +23,7 @@
 #include <assert.h>
 #include <linux/input-event-codes.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -1230,6 +1231,50 @@ void test_network_backend() {
     assert(settings::run_network_diagnostic(settings::DiagnosticKind::Dns, "localhost", np, &dns_out));
     assert(strstr(dns_out.c_str(), "127.0.0.1") != nullptr ||
            strstr(dns_out.c_str(), "::1") != nullptr);
+
+    /* Non-blocking EventLoop Ping diagnostic + cancel path. */
+    ui::String fake_ping = ui::String::format("%s/fake_ping.sh", tmp_dir);
+    write_text_file(fake_ping.c_str(), "#!/bin/sh\necho PONG \"$@\"\nexit 0\n");
+    chmod(fake_ping.c_str(), 0755);
+    settings::NetworkPaths np_ping = np;
+    np_ping.ping_bin = fake_ping.c_str();
+
+    ui::EventLoop diag_loop;
+    settings::AsyncNetworkDiagTask dtask;
+    bool done_called = false;
+    bool done_ok = false;
+    ui::String done_out;
+    assert(settings::start_network_diagnostic_async(
+        settings::DiagnosticKind::Ping, "127.0.0.1", &diag_loop, &dtask,
+        [&](bool ok, const ui::String &out) {
+            done_called = true;
+            done_ok = ok;
+            done_out = out;
+            diag_loop.quit(0);
+        },
+        np_ping));
+    diag_loop.add_timer(2000, 0, [&diag_loop]() { diag_loop.quit(1); });
+    assert(diag_loop.run() == 0);
+    assert(done_called && done_ok);
+    assert(strstr(done_out.c_str(), "PONG") != nullptr);
+
+    /* Invalid target characters are rejected safely without spawning a subprocess. */
+    ui::String bad_ping_out;
+    assert(!settings::run_network_diagnostic(settings::DiagnosticKind::Ping, "127.0.0.1;id", np,
+                                            &bad_ping_out));
+
+    /* Cancelling an in-flight async diagnostic aborts cleanly without hanging. */
+    ui::String slow_ping = ui::String::format("%s/slow_ping.sh", tmp_dir);
+    write_text_file(slow_ping.c_str(), "#!/bin/sh\nsleep 10\nexit 0\n");
+    chmod(slow_ping.c_str(), 0755);
+    settings::NetworkPaths np_slow = np;
+    np_slow.ping_bin = slow_ping.c_str();
+    done_called = false;
+    assert(settings::start_network_diagnostic_async(
+        settings::DiagnosticKind::Ping, "127.0.0.1", &diag_loop, &dtask,
+        [&](bool, const ui::String &) { done_called = true; }, np_slow));
+    settings::cancel_network_diagnostic(&dtask);
+    assert(!done_called && dtask.pid < 0);
 
     printf("[PASS] test_network_backend\n");
 }

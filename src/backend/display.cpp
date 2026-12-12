@@ -3,6 +3,7 @@
 #include "xdg-output-unstable-v1-client-protocol.h"
 
 #include <dirent.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -363,7 +364,7 @@ bool send_compositor_ctl(const ConfigStore *cfg, const char *cmd, ui::String *ou
     struct sockaddr_un addr{};
     if (sock_path.size() >= sizeof(addr.sun_path)) return false;
 
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return false;
     addr.sun_family = AF_UNIX;
     snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path.c_str());
@@ -376,6 +377,13 @@ bool send_compositor_ctl(const ConfigStore *cfg, const char *cmd, ui::String *ou
     if (wire[wire.size() - 1] != '\n') wire.push_back('\n');
     size_t off = 0;
     while (off < wire.size()) {
+        struct pollfd wp {
+            fd, POLLOUT, 0
+        };
+        if (poll(&wp, 1, 500) <= 0) {
+            close(fd);
+            return false;
+        }
         ssize_t w = send(fd, wire.c_str() + off, wire.size() - off, 0);
         if (w <= 0) {
             close(fd);
@@ -385,6 +393,13 @@ bool send_compositor_ctl(const ConfigStore *cfg, const char *cmd, ui::String *ou
     }
 
     char resp[256] = {};
+    struct pollfd rp {
+        fd, POLLIN, 0
+    };
+    if (poll(&rp, 1, 500) <= 0) {
+        close(fd);
+        return false;
+    }
     ssize_t n = recv(fd, resp, sizeof(resp) - 1, 0);
     close(fd);
     if (n <= 0) return false;

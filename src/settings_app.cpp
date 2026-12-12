@@ -126,6 +126,7 @@ void SettingsApp::init(ui::EventLoop *loop, const char *initial_page) {
     /* Wire shared PageContext callbacks. */
     page_ctx_.config = &config_;
     page_ctx_.host = &host_;
+    page_ctx_.loop = loop_;
     page_ctx_.navigate_to = [this](const char *pid, const char *sid) { navigate_to(pid, sid); };
     page_ctx_.show_toast = [this](const char *msg, bool err, ui::Callback<void()> undo) {
         show_toast(msg, err, ui::move(undo));

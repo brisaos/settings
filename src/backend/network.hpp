@@ -3,8 +3,10 @@
 
 #include "base.hpp"
 #include "config_store.hpp"
+#include "loop.hpp"
 
 #include <stdint.h>
+#include <sys/types.h>
 
 namespace settings {
 
@@ -85,6 +87,25 @@ bool run_firewall_action(const char *action, const ConfigStore *cfg = nullptr,
 bool run_network_diagnostic(DiagnosticKind kind, const char *target,
                             const NetworkPaths &paths = NetworkPaths(),
                             ui::String *out_text = nullptr);
+
+/* Non-blocking EventLoop state for running Ping/DNS diagnostics without freezing the UI. */
+struct AsyncNetworkDiagTask {
+    pid_t pid = -1;
+    int pipe_fd = -1;
+    uint64_t fd_watch = 0;
+    uint64_t timeout_id = 0;
+    DiagnosticKind kind = DiagnosticKind::Ping;
+    ui::String target;
+    ui::String output;
+    ui::EventLoop *loop = nullptr;
+    ui::Callback<void(bool ok, const ui::String &output)> on_done;
+};
+
+bool start_network_diagnostic_async(DiagnosticKind kind, const char *target, ui::EventLoop *loop,
+                                    AsyncNetworkDiagTask *task,
+                                    ui::Callback<void(bool ok, const ui::String &output)> on_done,
+                                    const NetworkPaths &paths = NetworkPaths());
+void cancel_network_diagnostic(AsyncNetworkDiagTask *task);
 
 } // namespace settings
 

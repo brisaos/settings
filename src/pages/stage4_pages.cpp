@@ -22,6 +22,7 @@ namespace {
 class NetworkPage : public SettingsPage {
   public:
     ~NetworkPage() override {
+        cancel_network_diagnostic(&diag_task_);
         if (hosts_dialog_ && hosts_dialog_->is_open()) {
             hosts_dialog_->close(ui::DialogResult::Cancel);
         }
@@ -112,6 +113,7 @@ class NetworkPage : public SettingsPage {
     void on_enter() override { on_refresh(); }
 
     void on_leave() override {
+        cancel_network_diagnostic(&diag_task_);
         if (hosts_dialog_ && hosts_dialog_->is_open()) {
             hosts_dialog_->close(ui::DialogResult::Cancel);
         }
@@ -306,16 +308,23 @@ class NetworkPage : public SettingsPage {
 
     void run_diag(DiagnosticKind kind) {
         if (!diag_input_ || !diag_out_lbl_) return;
-        ui::String res;
-        bool ok = run_network_diagnostic(kind, diag_input_->text().c_str(), NetworkPaths(), &res);
-        diag_out_lbl_->set_text(res.c_str());
+        diag_out_lbl_->set_text(loc_str("Running diagnostic...", "Ejecutando diagnóstico..."));
         diag_out_lbl_->set_visible(true);
         diag_out_lbl_->invalidate_layout();
-        if (ctx_ && ctx_->show_toast) {
-            ctx_->show_toast(ok ? loc_str("Diagnostic succeeded", "Diagnóstico exitoso")
-                                : loc_str("Diagnostic failed", "Falló el diagnóstico"),
-                             !ok, nullptr);
-        }
+        start_network_diagnostic_async(
+            kind, diag_input_->text().c_str(), ctx_ ? ctx_->loop : nullptr, &diag_task_,
+            [this](bool ok, const ui::String &res) {
+                if (diag_out_lbl_) {
+                    diag_out_lbl_->set_text(res.c_str());
+                    diag_out_lbl_->set_visible(true);
+                    diag_out_lbl_->invalidate_layout();
+                }
+                if (ctx_ && ctx_->show_toast) {
+                    ctx_->show_toast(ok ? loc_str("Diagnostic succeeded", "Diagnóstico exitoso")
+                                        : loc_str("Diagnostic failed", "Falló el diagnóstico"),
+                                     !ok, nullptr);
+                }
+            });
     }
 
     void open_hosts_dialog() {
@@ -375,6 +384,7 @@ class NetworkPage : public SettingsPage {
     ui::Dialog *hosts_dialog_ = nullptr;
     ui::TextBox *host_ip_input_ = nullptr;
     ui::TextBox *host_name_input_ = nullptr;
+    AsyncNetworkDiagTask diag_task_;
 };
 
 /* ---------------- 2. DevicesInputPage ---------------- */

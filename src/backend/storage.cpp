@@ -1,9 +1,14 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "backend/storage.hpp"
 
 #include "i18n_local.hpp"
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -219,7 +224,13 @@ bool eject_removable_mount(const char *mountpoint, const ConfigStore *cfg,
         }
         return false;
     }
-    sync();
+    int mfd = open(mountpoint, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (mfd >= 0) {
+        syncfs(mfd);
+        close(mfd);
+    } else {
+        sync();
+    }
     if (umount2(mountpoint, 0) != 0) {
         if (out_err) {
             *out_err = (errno == EBUSY)

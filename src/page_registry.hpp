@@ -11,6 +11,7 @@
 
 struct wl_display;
 namespace ui {
+class EventLoop;
 class Window;
 }
 
@@ -40,6 +41,7 @@ struct PageMeta {
 struct PageContext {
     ConfigStore *config = nullptr;
     ui::WidgetHost *host = nullptr;
+    ui::EventLoop *loop = nullptr;
     struct wl_display *wl_display = nullptr;
     ui::Window *window = nullptr;
     ui::Callback<void(const char *page_id, const char *setting_id)> navigate_to;
