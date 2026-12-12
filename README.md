@@ -1,10 +1,57 @@
 # Brisa Settings (`settings`)
 
-Native modular system settings application for BrisaOS, built with `libui.a` and static `musl-gcc`. Designed around a clean Windows 11-inspired Fluent UI (Mica, Acrylic overlays, Light/Dark/High Contrast, HiDPI) with instant `Ctrl+K` search, live previews, keyboard-first navigation, and ~0% idle CPU.
+Native modular system settings application for BrisaOS, built with `libui.a` and static `musl-gcc`. It pairs a clean Windows 11-inspired Fluent UI (Mica window backdrop, Acrylic command overlays, Light/Dark/High Contrast, HiDPI) with instant `Ctrl+K` bilingual search, live previews, keyboard-first navigation, and ~0% idle CPU.
 
-- **Binary:** `/bin/settings`
+- **Binary:** `/bin/settings` (~2.5 MiB static unstripped)
 - **App ID:** `org.brisa.settings` (descriptor: [`share/apps/settings.app`](share/apps/settings.app))
 - **Roadmap:** [`ROADMAP.md`](ROADMAP.md)
+
+## Features (Stage 1)
+
+- **Modular `PageRegistry`:** Self-registering settings pages with `is_available()` runtime/hardware gating so future BrisaOS phases (audio, accounts, power, security, updates, Wi-Fi/Bluetooth) plug in cleanly without rewriting the shell.
+- **Universal `Ctrl+K` Search Palette:** Instant bilingual (`en`/`es`) search with Spanish accent-folding, technical synonyms, live current-value badges, and jump-to-setting scroll + animated accent highlight pulse.
+- **Responsive Fluent Chrome:** Mica navigation rail (`236 px` full <-> `56 px` compact icon rail below `720 px`), sticky `HeaderBar` with Back/Forward history, clickable breadcrumbs, quick theme toggle, Refresh, and floating Acrylic `ToastBanner` with Undo.
+- **Live Stage 1 Pages:**
+  - **Home:** Device overview card (`uname`, hostname, CPU/RAM, Copy specs), quick Light/Dark/High Contrast toggles, and jump cards with live status pills.
+  - **System:** Hardware summary, live `/proc/meminfo` RAM/swap `UsageBar`, and configuration/sandbox path inspector.
+  - **Personalization:** Live miniature desktop preview, Theme Mode (`Light` / `Dark` / `High Contrast`), curated Fluent accent swatches, custom `#RRGGBB` hex input, and live WCAG 2.1 contrast ratio readout (`AA`/`AAA`).
+  - **Time & Language:** Live local/UTC clock readout and instant English/Spanish display language switching.
+  - **Accessibility:** Live typography preview, Text Scale (`75%–200%`), High Contrast, Reduced Motion, Always Show Focus Rings, and an expandable BrisaOS keyboard shortcuts cheat sheet.
+- **Atomic `ConfigStore` & Host `--sandbox` Safety:** Persists preferences atomically to `~/.config/brisa/settings.conf` (mirroring runtime compatibility files to `$XDG_RUNTIME_DIR/`), and automatically sandboxes writes under `/tmp/brisa-settings-sandbox` when previewed on a non-BrisaOS Linux/WSLg host.
+- **~0% idle CPU:** No background polling; animations disarm their timer immediately upon completion.
+
+## Keyboard shortcuts
+
+| Key | Action |
+| :--- | :--- |
+| `Ctrl+K` / `Ctrl+F` | Open universal Settings search palette |
+| `Alt+Left` / `Alt+Right` | Navigate history Back / Forward |
+| `Ctrl+1`..`Ctrl+9` | Jump directly to a sidebar category |
+| `Ctrl+R` / `F5` | Refresh live status on the active page |
+| `Tab` / `Shift+Tab` | Move keyboard focus across controls |
+| `Esc` | Close search palette, dismiss toast, or leave subpage |
+| `Alt+F4` / `Ctrl+Q` | Exit |
+
+## Usage
+
+```
+settings [options]
+```
+
+| Option | Description |
+| :--- | :--- |
+| `--theme light\|dark\|hc` | Initial theme (`hc` = High Contrast) |
+| `--accent RRGGBB` | Accent color hex override |
+| `--lang en\|es` | Interface language |
+| `--page ID` | Initial page (`home`, `system`, `personalization`, `time_lang`, `accessibility`) |
+| `--text-scale N` | Text scale factor (`0.75`–`2.50`) |
+| `--width N` / `--height N` | Initial window size (default `960x640`, min `640x460`) |
+| `--maximized` | Start maximized |
+| `--sandbox DIR` | Isolate config and system path writes inside `DIR` |
+| `--no-sandbox` | Disable automatic host sandbox protection |
+| `--no-anim` | Disable UI animations |
+| `-v` | Verbose lifecycle output |
+| `-h`, `--help` | Show help |
 
 ## Build & test
 
@@ -13,12 +60,29 @@ Requires an already-built BrisaOS repository (`make` in `../../os`, or set `BRIS
 ```bash
 make check                 # compile every source with -Werror
 make                       # build/settings (static)
-make unit-test             # host unit tests (tests/test_settings.cpp)
+make unit-test             # host unit + offscreen render tests (tests/test_settings.cpp)
 make install DESTDIR=...   # installs /bin/settings and the .app descriptor
 ```
 
 From the BrisaOS repository:
 
 ```bash
-make run-app APP=settings ARGS="--theme dark --sandbox /tmp/brisa-settings-sandbox"
+make list-apps                                  # confirms settings is discovered
+make build-app APP=settings                     # incremental build of libui.a + settings
+make run-app APP=settings ARGS="--theme dark"   # run directly on host Wayland (WSLg/Linux)
 ```
+
+## Source layout
+
+| File | Contents |
+| :--- | :--- |
+| `src/i18n_local.*` | Bilingual `en`/`es` helper and Spanish accent-folding |
+| `src/config_store.*` | Atomic INI persistence, `$XDG_RUNTIME_DIR` mirrors, and `--sandbox` path isolation |
+| `src/search_index.*` | Global bilingual search engine with synonym scoring and live value providers |
+| `src/page_registry.*` | `SettingsPage` interface, `PageRegistry`, `is_available()` gating, and history stack |
+| `src/ui_kit/setting_cards.*` | `MicaRoot`, `ContentStage`, `SectionHeader`, `StatusPill`, `UsageBar`, `SettingCard`, `ActionRow`, `ExpanderCard`, `ToastBanner` |
+| `src/ui_kit/nav_shell.*` | Responsive `NavSidebar`, `HeaderBar`, and `Ctrl+K` `SearchPalette` |
+| `src/pages/core_pages.*` | Live Stage 1 pages (`Home`, `System`, `Personalization`, `Time & Language`, `Accessibility`) |
+| `src/settings_app.*` | Headless-testable application controller (`SettingsApp`) |
+| `src/main.cpp` | Wayland window, CLI options, `signalfd`, and `[READY]` telemetry |
+| `tests/test_settings.cpp` | Host unit, interaction, and Light/Dark/HC/200% HiDPI render tests |

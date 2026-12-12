@@ -223,8 +223,7 @@ void SettingsApp::shutdown() {
     page_views_.clear();
 
     host_.attach_window(nullptr);
-    host_.set_root(nullptr, false);
-    delete root_;
+    host_.set_root(nullptr, false); /* WidgetHost owns and deletes root_. */
     root_ = nullptr;
     sidebar_ = nullptr;
     header_ = nullptr;

@@ -1,8 +1,10 @@
+#include "a11y.hpp"
 #include "config_store.hpp"
 #include "i18n_local.hpp"
 #include "layout.hpp"
 #include "page_registry.hpp"
 #include "search_index.hpp"
+#include "settings_app.hpp"
 #include "ui_kit/nav_shell.hpp"
 #include "ui_kit/setting_cards.hpp"
 #include "widgets.hpp"
@@ -472,14 +474,163 @@ void test_nav_shell_and_search_palette() {
     printf("[PASS] test_nav_shell_and_search_palette\n");
 }
 
+void test_settings_app_end_to_end_and_hidpi() {
+    char tmp_dir[] = "/tmp/brisa-settings-e2e-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+
+    settings::set_settings_locale("en");
+    ui::a11y().set_high_contrast(false);
+    ui::a11y().set_text_scale(1.0f);
+    ui::set_theme(ui::ThemeMode::Light);
+
+    settings::SettingsApp sapp;
+    sapp.config().set_sandbox_dir(tmp_dir);
+    sapp.init(nullptr, "home");
+    sapp.handle_resize(960, 640);
+
+    /* Verify deterministic Stage 1 page registration order & populated SearchIndex. */
+    assert(sapp.registry().count() == 5);
+    assert(strcmp(sapp.registry().at(0)->meta().id, "home") == 0);
+    assert(strcmp(sapp.registry().at(1)->meta().id, "system") == 0);
+    assert(strcmp(sapp.registry().at(2)->meta().id, "personalization") == 0);
+    assert(strcmp(sapp.registry().at(3)->meta().id, "time_lang") == 0);
+    assert(strcmp(sapp.registry().at(4)->meta().id, "accessibility") == 0);
+    assert(sapp.search_index().count() >= 10);
+    assert(strcmp(sapp.registry().current_page_id(), "home") == 0);
+
+    /* Responsive collapse on narrow window (< 720 px) and expand on wide window. */
+    sapp.handle_resize(660, 500);
+    assert(sapp.sidebar()->is_compact());
+    sapp.handle_resize(960, 640);
+    assert(!sapp.sidebar()->is_compact());
+
+    /* Ctrl+K opens SearchPalette, query "acento" jumps to personalization + highlights card. */
+    ui::KeyEvent ctrl_k;
+    ctrl_k.kind = ui::KeyEventKind::Down;
+    ctrl_k.keycode = KEY_K;
+    ctrl_k.modifiers = ui::MOD_CTRL;
+    assert(sapp.handle_global_key(ctrl_k));
+    assert(sapp.search_palette()->is_open());
+
+    sapp.search_palette()->set_query("acento");
+    assert(sapp.search_palette()->result_count() >= 1);
+
+    ui::KeyEvent enter;
+    enter.kind = ui::KeyEventKind::Down;
+    enter.keycode = KEY_ENTER;
+    assert(sapp.host().dispatch_key(enter));
+    assert(!sapp.search_palette()->is_open());
+    assert(strcmp(sapp.registry().current_page_id(), "personalization") == 0);
+    assert(strcmp(sapp.registry().current_setting_id(), "appearance.accent") == 0);
+
+    /* Alt+Left goes back to Home; Alt+Right returns to Personalization. */
+    ui::KeyEvent alt_left;
+    alt_left.kind = ui::KeyEventKind::Down;
+    alt_left.keycode = KEY_LEFT;
+    alt_left.modifiers = ui::MOD_ALT;
+    assert(sapp.handle_global_key(alt_left));
+    assert(strcmp(sapp.registry().current_page_id(), "home") == 0);
+
+    ui::KeyEvent alt_right = alt_left;
+    alt_right.keycode = KEY_RIGHT;
+    assert(sapp.handle_global_key(alt_right));
+    assert(strcmp(sapp.registry().current_page_id(), "personalization") == 0);
+
+    /* Ctrl+5 jumps directly to Accessibility; Ctrl+R shows toast; Esc dismisses toast. */
+    ui::KeyEvent ctrl_5;
+    ctrl_5.kind = ui::KeyEventKind::Down;
+    ctrl_5.keycode = KEY_5;
+    ctrl_5.modifiers = ui::MOD_CTRL;
+    assert(sapp.handle_global_key(ctrl_5));
+    assert(strcmp(sapp.registry().current_page_id(), "accessibility") == 0);
+
+    ui::KeyEvent ctrl_r;
+    ctrl_r.kind = ui::KeyEventKind::Down;
+    ctrl_r.keycode = KEY_R;
+    ctrl_r.modifiers = ui::MOD_CTRL;
+    assert(sapp.handle_global_key(ctrl_r));
+    assert(sapp.toast()->is_shown());
+
+    ui::KeyEvent esc;
+    esc.kind = ui::KeyEventKind::Down;
+    esc.keycode = KEY_ESC;
+    assert(sapp.handle_global_key(esc));
+    assert(!sapp.toast()->is_shown());
+
+    /* Alt+F4 triggers clean quit callback. */
+    int quit_calls = 0;
+    sapp.on_request_quit = [&quit_calls]() { quit_calls++; };
+    ui::KeyEvent alt_f4;
+    alt_f4.kind = ui::KeyEventKind::Down;
+    alt_f4.keycode = KEY_F4;
+    alt_f4.modifiers = ui::MOD_ALT;
+    assert(sapp.handle_global_key(alt_f4));
+    assert(quit_calls == 1);
+
+    /* Live Spanish locale switch refreshes all pages cleanly. */
+    settings::set_settings_locale("es");
+    sapp.notify_locale_changed();
+
+    /* Offscreen full-window rendering across all 5 pages in Light, Dark, HC, and 200% HiDPI. */
+    auto *buf_a = static_cast<uint32_t *>(calloc(960u * 640u, sizeof(uint32_t)));
+    auto *buf_b = static_cast<uint32_t *>(calloc(960u * 640u, sizeof(uint32_t)));
+    assert(buf_a && buf_b);
+    gfx::Canvas ca(buf_a, 960, 640);
+    gfx::Canvas cb(buf_b, 960, 640);
+
+    for (size_t i = 0; i < sapp.registry().count(); i++) {
+        assert(sapp.navigate_to(sapp.registry().at(i)->meta().id));
+        sapp.handle_resize(960, 640);
+
+        ui::set_theme(ui::ThemeMode::Light);
+        sapp.notify_theme_changed();
+        sapp.host().paint(ca, gfx::Rect{0, 0, 960, 640}, 120u);
+
+        ui::set_theme(ui::ThemeMode::Dark);
+        sapp.notify_theme_changed();
+        sapp.host().paint(cb, gfx::Rect{0, 0, 960, 640}, 120u);
+
+        size_t diff = 0;
+        for (size_t p = 0; p < 960u * 640u; p++) {
+            if (buf_a[p] != buf_b[p]) diff++;
+        }
+        assert(diff > 300000);
+
+        ui::a11y().set_high_contrast(true);
+        sapp.notify_theme_changed();
+        sapp.host().paint(cb, gfx::Rect{0, 0, 960, 640}, 120u);
+        ui::a11y().set_high_contrast(false);
+    }
+
+    /* 200% HiDPI render pass on Personalization preview page (1920x1280 physical). */
+    assert(sapp.navigate_to("personalization"));
+    ui::set_theme(ui::ThemeMode::Light);
+    sapp.notify_theme_changed();
+    auto *buf_hi = static_cast<uint32_t *>(calloc(1920u * 1280u, sizeof(uint32_t)));
+    assert(buf_hi != nullptr);
+    gfx::Canvas c_hi(buf_hi, 1920, 1280);
+    sapp.host().paint(c_hi, gfx::Rect{0, 0, 1920, 1280}, 240u);
+    assert(buf_hi[0] != 0u);
+    free(buf_hi);
+
+    free(buf_a);
+    free(buf_b);
+    sapp.shutdown();
+    settings::set_settings_locale("en");
+    ui::set_theme(ui::ThemeMode::Light);
+    printf("[PASS] test_settings_app_end_to_end_and_hidpi\n");
+}
+
 } // namespace
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
     test_i18n_local();
     test_config_store_and_sandbox();
     test_page_registry_and_search();
     test_ui_kit_cards_and_render();
     test_nav_shell_and_search_palette();
+    test_settings_app_end_to_end_and_hidpi();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }

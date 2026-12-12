@@ -26,7 +26,7 @@ Native modular system settings application for **BrisaOS** (Roadmap task **11.3*
 - [x] **1.4** Reusable Fluent Settings UI Kit (`src/ui_kit/setting_cards.*`): `MicaRoot`, `SectionHeader`, `StatusPill`, `UsageBar`, `SettingCard` (with animated search highlight pulse), `ActionRow`, `ExpanderCard`, and `ToastBanner` (with Undo).
 - [x] **1.5** Responsive `NavSidebar` (236 px full rail <-> 56 px compact rail), `HeaderBar` (Back/Forward, clickable Breadcrumbs, Refresh, quick theme toggle), and `SearchPalette` (`Ctrl+K` Acrylic command overlay) (`src/ui_kit/nav_shell.*`).
 - [x] **1.6** Application shell (`src/main.cpp`): CLI options (`--theme`, `--accent`, `--lang`, `--page`, `--text-scale`, `--width`, `--height`, `--maximized`, `--sandbox`, `--no-anim`, `-v`), keyboard shortcuts (`Ctrl+K`/`Ctrl+F`, `Alt+Left`/`Alt+Right`, `Ctrl+1..9`, `Ctrl+R`/`F5`, `Esc`, `Alt+F4`/`Ctrl+Q`), `[READY]` telemetry line, and live Stage 1 pages (`Home`, `Personalization`, `Time & Language`, `Accessibility`, `System`).
-- [ ] **1.7** Stage 1 verification: comprehensive host unit + offscreen Light/Dark/HC/200% HiDPI render tests (`tests/test_settings.cpp`), `os/scripts/build-apps.sh` discovery check, and updated `README.md` / `ROADMAP.md`.
+- [x] **1.7** Stage 1 verification: comprehensive host unit + offscreen Light/Dark/HC/200% HiDPI render tests (`tests/test_settings.cpp`), `os/scripts/build-apps.sh` discovery check, and updated `README.md` / `ROADMAP.md`.
 
 ### Stage 2 — System, Hardware, Storage, Services & Lock Profile
 - [ ] **2.1** `sys_info` backend: live hostname (`/etc/hostname` + `sethostname`), `uname`, CPU, RAM + zram, uptime, boot mode, battery, and power actions.
