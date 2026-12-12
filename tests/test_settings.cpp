@@ -1,4 +1,6 @@
 #include "a11y.hpp"
+#include "backend/auth.hpp"
+#include "backend/services.hpp"
 #include "backend/storage.hpp"
 #include "backend/sys_info.hpp"
 #include "config_store.hpp"
@@ -823,6 +825,77 @@ void test_storage_backend() {
     printf("[PASS] test_storage_backend\n");
 }
 
+void test_services_and_auth_backends() {
+    char tmp_dir[] = "/tmp/brisa-settings-svcauth-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+    settings::ConfigStore cfg;
+    cfg.set_sandbox_dir(tmp_dir);
+
+    /* Services parser + PID + log tail. */
+    ui::String svc_dir = ui::String::format("%s/services.d", tmp_dir);
+    ui::String run_dir = ui::String::format("%s/run", tmp_dir);
+    ui::String init_log = ui::String::format("%s/init.log", tmp_dir);
+
+    write_text_file(ui::String::format("%s/netd.conf", svc_dir.c_str()).c_str(),
+                    "# Network daemon\nexec=/sbin/netd\nafter=devd\ncondition=always\nrestart=always\n");
+    write_text_file(ui::String::format("%s/keymap.conf", svc_dir.c_str()).c_str(),
+                    "exec=/bin/loadkeys\nrestart=never\n");
+    write_text_file(ui::String::format("%s/netd.pid", run_dir.c_str()).c_str(),
+                    ui::String::format("%d\n", static_cast<int>(getpid())).c_str());
+    write_text_file(init_log.c_str(), "line1\nline2\nline3\nline4\nline5\n");
+
+    settings::ServicePaths sp;
+    sp.services_dir = svc_dir.c_str();
+    sp.run_dir = run_dir.c_str();
+    sp.init_log_path = init_log.c_str();
+
+    settings::ServiceSummary ss = settings::collect_services(sp, true);
+    assert(ss.entries.size() == 2);
+    assert(ss.running_count == 1);
+    assert(ss.oneshot_count == 1);
+    assert(ss.entries[0].name == "keymap");
+    assert(ss.entries[0].oneshot && !ss.entries[0].running);
+    assert(ss.entries[1].name == "netd");
+    assert(ss.entries[1].running && ss.entries[1].pid == static_cast<int32_t>(getpid()));
+    assert(ss.entries[1].after == "devd");
+
+    ui::String tail = settings::read_log_tail(init_log.c_str(), 2, 4096);
+    assert(tail == "line4\nline5");
+
+    /* Auth profile load, password hash/verify, rename without wiping password, and clear. */
+    settings::AuthProfile def = settings::load_auth_profile(&cfg);
+    assert(def.username == "brisa");
+    assert(def.using_default && !def.password_required);
+    assert(settings::verify_lock_password(def, ""));
+
+    ui::String err;
+    assert(settings::save_lock_profile("Matias", "secret123", false, &cfg, "/etc/brisa-auth.conf",
+                                       &err));
+    settings::AuthProfile p1 = settings::load_auth_profile(&cfg);
+    assert(!p1.using_default);
+    assert(p1.display_name == "Matias");
+    assert(p1.password_required);
+    assert(settings::verify_lock_password(p1, "secret123"));
+    assert(!settings::verify_lock_password(p1, "wrong"));
+
+    /* Renaming display name preserves password hash. */
+    assert(settings::save_lock_profile("Matias Dev", nullptr, false, &cfg, "/etc/brisa-auth.conf",
+                                       &err));
+    settings::AuthProfile p2 = settings::load_auth_profile(&cfg);
+    assert(p2.display_name == "Matias Dev");
+    assert(p2.password_required);
+    assert(settings::verify_lock_password(p2, "secret123"));
+
+    /* Clearing password removes hash while keeping display name. */
+    assert(settings::save_lock_profile("Matias Dev", nullptr, true, &cfg, "/etc/brisa-auth.conf",
+                                       &err));
+    settings::AuthProfile p3 = settings::load_auth_profile(&cfg);
+    assert(!p3.password_required);
+    assert(p3.display_name == "Matias Dev");
+
+    printf("[PASS] test_services_and_auth_backends\n");
+}
+
 } // namespace
 
 int main() {
@@ -835,6 +908,7 @@ int main() {
     test_settings_app_end_to_end_and_hidpi();
     test_sys_info_backend();
     test_storage_backend();
+    test_services_and_auth_backends();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }
