@@ -6,7 +6,7 @@ Native modular system settings application for BrisaOS, built with `libui.a` and
 - **App ID:** `org.brisa.settings` (descriptor: [`share/apps/settings.app`](share/apps/settings.app))
 - **Roadmap:** [`ROADMAP.md`](ROADMAP.md)
 
-## Features (Stages 1–4)
+## Features (Stages 1–5)
 
 - **Modular `PageRegistry`:** Self-registering settings pages with `is_available()` runtime/hardware gating so future BrisaOS phases (audio, multi-user accounts, power, security, updates, Wi-Fi/Bluetooth) plug in cleanly without rewriting the shell.
 - **Universal `Ctrl+K` Search Palette:** Instant bilingual (`en`/`es`) search with Spanish accent-folding, technical synonyms, live current-value badges, and jump-to-setting scroll + animated accent highlight pulse.
@@ -22,7 +22,8 @@ Native modular system settings application for BrisaOS, built with `libui.a` and
   - **Time & Language:** Live local/UTC clock with 12h/24h toggle, manual Date & Time modal (`clock_settime`), grouped searchable `/usr/share/zoneinfo` region/city picker with atomic `/etc/localtime` + `/etc/timezone` updates, and `/usr/share/locale/*.lang` catalog scanner.
   - **Accessibility:** Live typography preview, Text Scale (`75%–200%`), High Contrast, Reduced Motion, Always Show Focus Rings, and an expandable BrisaOS keyboard shortcuts cheat sheet.
   - **Lock Screen:** Sign-in profile (`display_name`, username) and SHA-256 salted password management backed by `/etc/brisa-auth.conf` (with live modal configure/set/remove password dialog).
-- **Atomic `ConfigStore` & Host `--sandbox` Safety:** Persists preferences atomically to `~/.config/brisa/settings.conf` (mirroring runtime compatibility files to `$XDG_RUNTIME_DIR/`), and automatically sandboxes writes under `/tmp/brisa-settings-sandbox` when previewed on a non-BrisaOS Linux/WSLg host.
+- **Atomic `ConfigStore` & Host `--sandbox` Safety:** Persists preferences atomically to `~/.config/brisa/settings.conf` (mirroring runtime compatibility files to `$XDG_RUNTIME_DIR/`), and automatically sandboxes writes under `/tmp/brisa-settings-sandbox` (or `os/build/app-sandbox-settings` via `make run-app APP=settings`) when previewed on a non-BrisaOS Linux/WSLg host.
+- **Live OS Sync ([ADR 0020](../../os/docs/decisions/0020-settings-live-sync.md)):** `desktop-shell` watches `$XDG_RUNTIME_DIR` + `/etc/brisa-auth.conf` + `$HOME/.local/share/apps` via non-blocking `inotify`, while `compositor` handles live output scale/position, keymap (`SET_KEYMAP`), and key-repeat (`SET_REPEAT`) commands over `$XDG_RUNTIME_DIR/compositor-ctl.sock`.
 - **~0% idle CPU:** No background polling; animations disarm their timer immediately upon completion.
 
 ## Keyboard shortcuts
@@ -74,7 +75,8 @@ From the BrisaOS repository:
 ```bash
 make list-apps                                  # confirms settings is discovered
 make build-app APP=settings                     # incremental build of libui.a + settings
-make run-app APP=settings ARGS="--theme dark"   # run directly on host Wayland (WSLg/Linux)
+make run-app APP=settings ARGS="--theme dark"   # run directly on host Wayland (WSLg/Linux, auto-sandboxed)
+bash scripts/test-settings.sh                   # headless QEMU screenshot + live-sync integration test
 ```
 
 ## Source layout

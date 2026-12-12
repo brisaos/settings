@@ -46,8 +46,8 @@ Native modular system settings application for **BrisaOS** (Roadmap task **11.3*
 - [x] **4.4** `time_locale` backend & full **Time & Language** and **Accessibility** pages: grouped searchable `/usr/share/zoneinfo` picker, atomic `/etc/localtime`, manual date/time, language catalogs, live typography preview, and BrisaOS keyboard shortcuts cheat sheet.
 
 ### Stage 5 — OS Live-Sync Hooks & Headless QEMU Verification
-- [ ] **5.1** Optional surgical live-reload hooks in `os/`: `desktop-shell` `inotify` config reload and `compositor` runtime output scale/position/keymap/repeat requests (with ADR).
-- [ ] **5.2** `os/scripts/run-app.sh` automatic sandbox for `settings`, headless QEMU integration + screenshot test (`scripts/test-settings.sh`), and `docs/16-apps.md` + `os/ROADMAP.md` update.
+- [x] **5.1** Optional surgical live-reload hooks in `os/`: `desktop-shell` `inotify` config reload and `compositor` runtime output scale/position/keymap/repeat requests (with ADR).
+- [x] **5.2** `os/scripts/run-app.sh` automatic sandbox for `settings`, headless QEMU integration + screenshot test (`scripts/test-settings.sh`), and `docs/16-apps.md` + `os/ROADMAP.md` update.
 
 ---
 

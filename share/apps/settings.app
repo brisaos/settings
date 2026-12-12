@@ -6,5 +6,5 @@ icon = settings
 exec = /bin/settings
 app_id = org.brisa.settings
 category = System
-pinned = true
+pinned = false
 desktop_icon = false
