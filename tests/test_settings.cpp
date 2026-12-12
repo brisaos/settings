@@ -8,6 +8,7 @@
 #include "backend/services.hpp"
 #include "backend/storage.hpp"
 #include "backend/sys_info.hpp"
+#include "backend/time_locale.hpp"
 #include "config_store.hpp"
 #include "i18n_local.hpp"
 #include "layout.hpp"
@@ -1306,6 +1307,65 @@ void test_apps_notify_backend() {
     printf("[PASS] test_apps_notify_backend\n");
 }
 
+void test_time_locale_backend() {
+    char tmp_dir[] = "/tmp/brisa-settings-time-XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+
+    settings::ConfigStore cfg;
+    cfg.set_sandbox_dir(tmp_dir);
+
+    assert(settings::is_valid_timezone_id("UTC"));
+    assert(settings::is_valid_timezone_id("America/Argentina/Buenos_Aires"));
+    assert(!settings::is_valid_timezone_id("../etc/passwd"));
+    assert(!settings::is_valid_timezone_id("/UTC"));
+    assert(!settings::is_valid_timezone_id("America//New_York"));
+
+    ui::String zi_dir = ui::String::format("%s/zoneinfo", tmp_dir);
+    ui::String loc_dir = ui::String::format("%s/locale", tmp_dir);
+    write_text_file(ui::String::format("%s/UTC", zi_dir.c_str()).c_str(), "TZif2\n");
+    write_text_file(
+        ui::String::format("%s/America/Argentina/Buenos_Aires", zi_dir.c_str()).c_str(),
+        "TZif2\n");
+    write_text_file(ui::String::format("%s/Europe/Madrid", zi_dir.c_str()).c_str(), "TZif2\n");
+    write_text_file(ui::String::format("%s/en.lang", loc_dir.c_str()).c_str(),
+                    "# English\ncommon.ok = OK\ncommon.cancel = Cancel\n");
+    write_text_file(ui::String::format("%s/es.lang", loc_dir.c_str()).c_str(),
+                    "# Spanish\ncommon.ok = Aceptar\n");
+
+    settings::TimeLocalePaths p;
+    p.zoneinfo_dir = zi_dir.c_str();
+    p.localtime_path = ui::String::format("%s/etc/localtime", tmp_dir);
+    p.timezone_file_path = ui::String::format("%s/etc/timezone", tmp_dir);
+    p.locale_dir = loc_dir.c_str();
+
+    ui::Vec<settings::ZoneEntry> zones = settings::scan_timezones(p);
+    assert(zones.size() == 3);
+    assert(zones[0].id == "UTC");
+
+    ui::Vec<ui::String> regions = settings::collect_zone_regions(zones);
+    assert(regions.size() == 3);
+
+    ui::Vec<settings::ZoneEntry> ba = settings::filter_zones(zones, "America", "buenos");
+    assert(ba.size() == 1 && ba[0].id == "America/Argentina/Buenos_Aires");
+
+    ui::String err;
+    assert(settings::apply_timezone("America/Argentina/Buenos_Aires", &cfg, p, &err));
+    assert(settings::detect_current_timezone(p, &cfg) == "America/Argentina/Buenos_Aires");
+    assert(cfg.get_string("time.zone", "") == "America/Argentina/Buenos_Aires");
+
+    /* Invalid date fields must fail calendar validation. */
+    assert(!settings::apply_manual_datetime(2025, 2, 29, 12, 0, 0, &cfg, false, &err));
+    /* Valid date must still refuse live clock_settime inside sandbox mode. */
+    assert(!settings::apply_manual_datetime(2024, 2, 29, 12, 30, 0, &cfg, true, &err));
+
+    ui::Vec<settings::LocaleCatalogEntry> cats = settings::scan_locale_catalogs(p);
+    assert(cats.size() == 2);
+    assert(cats[0].code == "en" && cats[0].string_count == 2);
+    assert(cats[1].code == "es" && cats[1].string_count == 1);
+
+    printf("[PASS] test_time_locale_backend\n");
+}
+
 } // namespace
 
 int main() {
@@ -1324,6 +1384,7 @@ int main() {
     test_network_backend();
     test_input_backend();
     test_apps_notify_backend();
+    test_time_locale_backend();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }

@@ -6,17 +6,20 @@ Native modular system settings application for BrisaOS, built with `libui.a` and
 - **App ID:** `org.brisa.settings` (descriptor: [`share/apps/settings.app`](share/apps/settings.app))
 - **Roadmap:** [`ROADMAP.md`](ROADMAP.md)
 
-## Features (Stages 1–3)
+## Features (Stages 1–4)
 
 - **Modular `PageRegistry`:** Self-registering settings pages with `is_available()` runtime/hardware gating so future BrisaOS phases (audio, multi-user accounts, power, security, updates, Wi-Fi/Bluetooth) plug in cleanly without rewriting the shell.
 - **Universal `Ctrl+K` Search Palette:** Instant bilingual (`en`/`es`) search with Spanish accent-folding, technical synonyms, live current-value badges, and jump-to-setting scroll + animated accent highlight pulse.
 - **Responsive Fluent Chrome:** Mica navigation rail (`236 px` full <-> `56 px` compact icon rail below `720 px`), sticky `HeaderBar` with Back/Forward history, clickable breadcrumbs, quick theme toggle, Refresh, and floating Acrylic `ToastBanner` with Undo.
 - **Live Pages:**
-  - **Home:** Live device overview card (`uname`, hostname, CPU/cores, RAM, uptime, Copy specs), quick Light/Dark/High Contrast toggles, and jump cards with live status pills (including display, storage & lock status).
+  - **Home:** Live device overview card (`uname`, hostname, CPU/cores, RAM, uptime, Copy specs), quick Light/Dark/High Contrast toggles, and jump cards with live status pills across all major pages (Personalization, Display, Network, Devices, Apps, Time & Language, Accessibility, System, Storage, Lock Screen).
   - **System:** Full hardware summary, **Rename device** dialog (`/etc/hostname` + `sethostname`), memory + compressed **zram0** usage, firmware/UEFI & boot `cmdline`, **Storage & Drives** (`/proc/mounts` + `statvfs` + `/dev/disk/by-*` + safe USB `/media/*` **Eject**), Battery/AC + init **Restart / Shut down** confirmation dialogs, `/etc/services.d/*.conf` + `/run/*.pid` **Services** inspector, `/var/log/{init,kern}.log` viewer, and Settings persistence paths.
   - **Display:** Interactive `MonitorMapWidget` fed by live Wayland `wl_output` v4 + `zxdg_output_manager_v1` v3 outputs, resolution/refresh/physical dimensions readout, per-output preferred scale (`100%–200%`), and `/sys/class/backlight` + `display.conf` brightness slider.
+  - **Network & Firewall:** Interface status cards from `/run/net/ctl` & `/sys/class/net` with Renew DHCP / Release actions, `/etc/resolv.conf` & `/etc/hosts` editor dialogs, `fwctl` policy + live counter inspection, and 1-click Ping / DNS diagnostics.
+  - **Devices & Input:** `/sys/class/input/event*` hardware classification, `/usr/share/keymaps/*.map` + `/etc/keymap` + `loadkeys` persistence, key repeat rate/delay sliders, live typing test box, USB drive eject summary, and `/proc/modules` kernel module viewer.
   - **Personalization:** Live `DesktopPreviewCard` (miniature wallpaper + floating window + taskbar), Theme Mode (`Light` / `Dark` / `High Contrast`), `AccentSwatchGrid` with custom `#RRGGBB` input and live WCAG 2.1 `AA`/`AAA` contrast ratios, plus `WallpaperGallery` (`/usr/share/wallpapers/` SVG/PNG/JPEG + `Brisa Bloom`) and wallpaper fit mode persistence (`wallpaper.conf`).
-  - **Time & Language:** Live local/UTC clock readout and instant English/Spanish display language switching.
+  - **Apps & Notifications:** `/usr/share/apps` + `~/.config/brisa/apps` `.app` registry manager with Start/taskbar pin and desktop icon toggles, MIME/extension default app associations, Do Not Disturb persistence, and `notify.sock` daemon status, Clear all, and Test notification triggers.
+  - **Time & Language:** Live local/UTC clock with 12h/24h toggle, manual Date & Time modal (`clock_settime`), grouped searchable `/usr/share/zoneinfo` region/city picker with atomic `/etc/localtime` + `/etc/timezone` updates, and `/usr/share/locale/*.lang` catalog scanner.
   - **Accessibility:** Live typography preview, Text Scale (`75%–200%`), High Contrast, Reduced Motion, Always Show Focus Rings, and an expandable BrisaOS keyboard shortcuts cheat sheet.
   - **Lock Screen:** Sign-in profile (`display_name`, username) and SHA-256 salted password management backed by `/etc/brisa-auth.conf` (with live modal configure/set/remove password dialog).
 - **Atomic `ConfigStore` & Host `--sandbox` Safety:** Persists preferences atomically to `~/.config/brisa/settings.conf` (mirroring runtime compatibility files to `$XDG_RUNTIME_DIR/`), and automatically sandboxes writes under `/tmp/brisa-settings-sandbox` when previewed on a non-BrisaOS Linux/WSLg host.
@@ -45,7 +48,7 @@ settings [options]
 | `--theme light\|dark\|hc` | Initial theme (`hc` = High Contrast) |
 | `--accent RRGGBB` | Accent color hex override |
 | `--lang en\|es` | Interface language |
-| `--page ID` | Initial page (`home`, `system`, `display`, `personalization`, `time_lang`, `accessibility`, `lock`) |
+| `--page ID` | Initial page (`home`, `system`, `display`, `network`, `devices`, `personalization`, `apps`, `time_lang`, `accessibility`, `lock`) |
 | `--text-scale N` | Text scale factor (`0.75`–`2.50`) |
 | `--width N` / `--height N` | Initial window size (default `960x640`, min `640x460`) |
 | `--maximized` | Start maximized |
@@ -88,12 +91,17 @@ make run-app APP=settings ARGS="--theme dark"   # run directly on host Wayland (
 | `src/backend/auth.*` | `/etc/brisa-auth.conf` SHA-256 salted password & display name backend |
 | `src/backend/personalization.*` | Wallpaper scanner, theme/accent/wallpaper persistence (`wallpaper.conf`), and WCAG contrast evaluator |
 | `src/backend/display.*` | Live Wayland `wl_output` v4 + `zxdg_output_manager_v1` v3 monitor discovery and `/sys/class/backlight` + `display.conf` |
+| `src/backend/network.*` | `/run/net/ctl`, DHCP leases, `/etc/resolv.conf`, `/etc/hosts`, `fwctl`, and Ping/DNS diagnostics |
+| `src/backend/input.*` | `/sys/class/input/event*` classification, `/usr/share/keymaps`, `loadkeys`, repeat rates, and `/proc/modules` |
+| `src/backend/apps_notify.*` | `.app` manifest scanner, Start/taskbar/desktop pins, MIME associations, DND, and `notify.sock` client |
+| `src/backend/time_locale.*` | `/usr/share/zoneinfo` grouped search, atomic `/etc/localtime`, `clock_settime`, and `.lang` catalog scanner |
 | `src/ui_kit/setting_cards.*` | `MicaRoot`, `ContentStage`, `SectionHeader`, `StatusPill`, `UsageBar`, `SettingCard`, `ActionRow`, `ExpanderCard`, `ToastBanner` |
 | `src/ui_kit/previews.*` | `DesktopPreviewCard`, `AccentSwatchGrid`, `WallpaperGallery`, and `MonitorMapWidget` |
 | `src/ui_kit/nav_shell.*` | Responsive `NavSidebar`, `HeaderBar`, and `Ctrl+K` `SearchPalette` |
-| `src/pages/core_pages.*` | Live `Home`, `Time & Language`, and `Accessibility` pages |
+| `src/pages/core_pages.*` | Live `Home`, `Time & Language` (zone picker + manual time), and `Accessibility` pages |
 | `src/pages/stage2_pages.*` | Full `System` and `Lock Screen` pages with rename, power, and lock password dialogs |
 | `src/pages/stage3_pages.*` | Full `Display` and `Personalization` pages with live previews and monitor topology |
+| `src/pages/stage4_pages.*` | Full `Network & Firewall`, `Devices & Input`, and `Apps & Notifications` pages |
 | `src/settings_app.*` | Headless-testable application controller (`SettingsApp`) |
 | `src/main.cpp` | Wayland window, CLI options, `signalfd`, and `[READY]` telemetry |
 | `tests/test_settings.cpp` | Host unit, interaction, and Light/Dark/HC/200% HiDPI render tests |

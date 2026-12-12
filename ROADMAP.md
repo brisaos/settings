@@ -40,10 +40,10 @@ Native modular system settings application for **BrisaOS** (Roadmap task **11.3*
 - [x] **3.3** Full **Personalization** and **Display** pages.
 
 ### Stage 4 — Network & Firewall, Devices & Input, Apps & Notifications, Time & Language, Accessibility
-- [ ] **4.1** `network` backend & **Network & Firewall** page: `/run/net/ctl`, leases, `/etc/resolv.conf`, `/etc/hosts`, `fwctl` policies + live counters, 1-click Ping/DNS diagnostics.
-- [ ] **4.2** `input` backend & **Devices & Input** page: `/dev/input/event*` classification, `/usr/share/keymaps/*.map` + `loadkeys`, key repeat sliders, live typing test box, USB drives, `/proc/modules` viewer.
-- [ ] **4.3** `apps_notify` backend & **Apps & Notifications** page: `.app` registry, taskbar/Start pins, desktop icon overrides, file associations, `notify.sock` status/clear/test toast, DND toggle.
-- [ ] **4.4** `time_locale` backend & full **Time & Language** and **Accessibility** pages: grouped searchable `/usr/share/zoneinfo` picker, atomic `/etc/localtime`, manual date/time, language catalogs, live typography preview, and BrisaOS keyboard shortcuts cheat sheet.
+- [x] **4.1** `network` backend & **Network & Firewall** page: `/run/net/ctl`, leases, `/etc/resolv.conf`, `/etc/hosts`, `fwctl` policies + live counters, 1-click Ping/DNS diagnostics.
+- [x] **4.2** `input` backend & **Devices & Input** page: `/dev/input/event*` classification, `/usr/share/keymaps/*.map` + `loadkeys`, key repeat sliders, live typing test box, USB drives, `/proc/modules` viewer.
+- [x] **4.3** `apps_notify` backend & **Apps & Notifications** page: `.app` registry, taskbar/Start pins, desktop icon overrides, file associations, `notify.sock` status/clear/test toast, DND toggle.
+- [x] **4.4** `time_locale` backend & full **Time & Language** and **Accessibility** pages: grouped searchable `/usr/share/zoneinfo` picker, atomic `/etc/localtime`, manual date/time, language catalogs, live typography preview, and BrisaOS keyboard shortcuts cheat sheet.
 
 ### Stage 5 — OS Live-Sync Hooks & Headless QEMU Verification
 - [ ] **5.1** Optional surgical live-reload hooks in `os/`: `desktop-shell` `inotify` config reload and `compositor` runtime output scale/position/keymap/repeat requests (with ADR).
