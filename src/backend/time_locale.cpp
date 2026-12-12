@@ -5,9 +5,11 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/rtc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -467,6 +469,26 @@ bool apply_manual_datetime(int32_t year, int32_t month, int32_t day, int32_t hou
             *err_out = ui::String::format("clock_settime failed: %s", strerror(errno));
         }
         return false;
+    }
+
+    /* Best-effort sync to hardware RTC in UTC so time persists across reboots (see init/rtc.c). */
+    struct tm utc;
+    if (gmtime_r(&epoch, &utc)) {
+        int rtc_fd = open("/dev/rtc0", O_WRONLY | O_CLOEXEC);
+        if (rtc_fd < 0) {
+            rtc_fd = open("/dev/rtc", O_WRONLY | O_CLOEXEC);
+        }
+        if (rtc_fd >= 0) {
+            struct rtc_time rt{};
+            rt.tm_sec = utc.tm_sec;
+            rt.tm_min = utc.tm_min;
+            rt.tm_hour = utc.tm_hour;
+            rt.tm_mday = utc.tm_mday;
+            rt.tm_mon = utc.tm_mon;
+            rt.tm_year = utc.tm_year;
+            ioctl(rtc_fd, RTC_SET_TIME, &rt);
+            close(rtc_fd);
+        }
     }
     return true;
 }
