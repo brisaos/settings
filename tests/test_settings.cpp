@@ -1536,6 +1536,22 @@ void test_time_locale_backend() {
         ui::set_theme(ui::ThemeMode::HighContrast);
         ui::set_theme(ui::ThemeMode::Dark);
         assert(ui::active_theme().accent.to_argb() == gfx::Color::rgb(0x11, 0x99, 0x44).to_argb());
+
+        /* write_file_atomic enforces requested permissions and ignores predictable .tmp.<pid> symlink. */
+        ui::String priv_p = ui::String::format("%s/secret.conf", rt_dir);
+        ui::String bait = ui::String::format("%s.tmp.%d", priv_p.c_str(), static_cast<int>(getpid()));
+        ui::String target_victim = ui::String::format("%s/victim.txt", rt_dir);
+        write_text_file(target_victim.c_str(), "UNTOUCHED\n");
+        assert(symlink(target_victim.c_str(), bait.c_str()) == 0);
+        assert(settings::ConfigStore::write_file_atomic(priv_p.c_str(), "key=val\n", 8, 0600));
+        struct stat pst {};
+        assert(stat(priv_p.c_str(), &pst) == 0 && (pst.st_mode & 0777) == 0600);
+        FILE *vf = fopen(target_victim.c_str(), "r");
+        assert(vf != nullptr);
+        char vbuf[32] = {};
+        assert(fgets(vbuf, sizeof(vbuf), vf) != nullptr);
+        fclose(vf);
+        assert(strcmp(vbuf, "UNTOUCHED\n") == 0);
     }
 
     printf("[PASS] test_time_locale_backend\n");

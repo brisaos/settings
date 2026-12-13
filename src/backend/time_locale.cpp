@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -200,8 +201,21 @@ bool copy_file_atomic(const char *src_path, const char *dst_path, ui::String *er
         }
         return false;
     }
-    ui::String tmp = ui::String::format("%s.tmp.%d", dst_path, static_cast<int>(getpid()));
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    ui::String tmp;
+    int fd = -1;
+    for (int attempt = 0; attempt < 16; attempt++) {
+        uint64_t nonce = 0;
+        if (getrandom(&nonce, sizeof(nonce), 0) != static_cast<ssize_t>(sizeof(nonce))) {
+            nonce = static_cast<uint64_t>(time(nullptr)) ^ static_cast<uint64_t>(getpid()) ^
+                    static_cast<uint64_t>(attempt);
+        }
+        tmp = ui::String::format("%s.tmp.%d.%08llx", dst_path, static_cast<int>(getpid()),
+                                 static_cast<unsigned long long>(nonce));
+        fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd >= 0 || errno != EEXIST) {
+            break;
+        }
+    }
     if (fd < 0) {
         fclose(src);
         if (err_out) {
@@ -231,6 +245,7 @@ bool copy_file_atomic(const char *src_path, const char *dst_path, ui::String *er
             break;
         }
     }
+    fsync(fd);
     close(fd);
     fclose(src);
     if (!ok || rename(tmp.c_str(), dst_path) != 0) {

@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace settings {
@@ -110,6 +112,18 @@ char *trim_inplace(char *s) {
     return s;
 }
 
+uint64_t next_temp_nonce() {
+    uint64_t r = 0;
+    if (getrandom(&r, sizeof(r), 0) == static_cast<ssize_t>(sizeof(r)) && r != 0) {
+        return r;
+    }
+    struct timespec ts {};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (static_cast<uint64_t>(ts.tv_nsec) << 16) ^
+           static_cast<uint64_t>(ts.tv_sec) ^
+           static_cast<uint64_t>(getpid());
+}
+
 } // namespace
 
 ConfigStore::ConfigStore() {
@@ -127,7 +141,7 @@ void ConfigStore::init_default_paths() {
     if (rt && rt[0] == '/') {
         runtime_dir_ = rt;
     } else {
-        runtime_dir_ = "/tmp";
+        runtime_dir_ = ui::String::format("/tmp/brisa-runtime-%u", static_cast<unsigned>(getuid()));
     }
 }
 
@@ -174,15 +188,28 @@ bool ConfigStore::ensure_parent_dirs(const char *file_path) {
     return mkdir_recursive(dir.c_str());
 }
 
-bool ConfigStore::write_file_atomic(const char *path, const char *content, size_t len) {
+bool ConfigStore::write_file_atomic(const char *path, const char *content, size_t len,
+                                  unsigned int mode) {
     if (!path || !path[0] || !content) {
         return false;
     }
     if (!ensure_parent_dirs(path)) {
         return false;
     }
-    ui::String tmp = ui::String::format("%s.tmp.%d", path, static_cast<int>(getpid()));
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    ui::String tmp;
+    int fd = -1;
+    for (int attempt = 0; attempt < 16; attempt++) {
+        tmp = ui::String::format("%s.tmp.%d.%08llx", path, static_cast<int>(getpid()),
+                                 static_cast<unsigned long long>(next_temp_nonce()));
+        fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                  static_cast<mode_t>(mode));
+        if (fd >= 0) {
+            break;
+        }
+        if (errno != EEXIST) {
+            return false;
+        }
+    }
     if (fd < 0) {
         return false;
     }
@@ -493,6 +520,18 @@ const char *ConfigStore::theme_mode_name(ui::ThemeMode m) {
     default:
         return "light";
     }
+}
+
+uint64_t next_temp_nonce() {
+    uint64_t r = 0;
+    if (getrandom(&r, sizeof(r), 0) == static_cast<ssize_t>(sizeof(r)) && r != 0) {
+        return r;
+    }
+    struct timespec ts {};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (static_cast<uint64_t>(ts.tv_nsec) << 16) ^
+           static_cast<uint64_t>(ts.tv_sec) ^
+           static_cast<uint64_t>(getpid());
 }
 
 } // namespace settings

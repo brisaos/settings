@@ -11,9 +11,29 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
+
+ui::String default_sandbox_dir() {
+    const char *xdg = getenv("XDG_CACHE_HOME");
+    if (xdg && xdg[0] == '/') {
+        return ui::String::format("%s/brisa-settings-sandbox", xdg);
+    }
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/') {
+        return ui::String::format("%s/.cache/brisa-settings-sandbox", home);
+    }
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    if (rt && rt[0] == '/') {
+        return ui::String::format("%s/brisa-settings-sandbox", rt);
+    }
+    ui::String dir = ui::String::format("/tmp/brisa-settings-sandbox-%u",
+                                        static_cast<unsigned>(getuid()));
+    mkdir(dir.c_str(), 0700);
+    return dir;
+}
 
 struct Options {
     bool has_theme = false;
@@ -93,7 +113,8 @@ int main(int argc, char **argv) {
     if (opts.sandbox_dir && opts.sandbox_dir[0]) {
         sapp.config().set_sandbox_dir(opts.sandbox_dir);
     } else if (!opts.force_no_sandbox && !settings::ConfigStore::is_brisa_os_runtime()) {
-        sapp.config().set_sandbox_dir("/tmp/brisa-settings-sandbox");
+        ui::String sb = default_sandbox_dir();
+        sapp.config().set_sandbox_dir(sb.c_str());
         if (opts.verbose) {
             printf("[INIT] settings: host runtime detected, sandboxing writes to %s\n",
                    sapp.config().sandbox_dir().c_str());

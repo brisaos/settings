@@ -34,8 +34,9 @@ class ConfigStore {
     /* Creates parent directories for a file path (recursive mkdir -p). */
     static bool ensure_parent_dirs(const char *file_path);
 
-    /* Atomically writes text to path via path.tmp + fsync + rename. */
-    static bool write_file_atomic(const char *path, const char *content, size_t len);
+    /* Atomically writes text to path via O_EXCL temp file + fsync + rename. */
+    static bool write_file_atomic(const char *path, const char *content, size_t len,
+                                  unsigned int mode = 0644);
 
     /* Returns true when running inside a real BrisaOS environment rather than host Wayland. */
     static bool is_brisa_os_runtime();

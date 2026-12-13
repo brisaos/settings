@@ -108,7 +108,7 @@ ui::String resolve_user_apps_dir(const ConfigStore *cfg, const AppsNotifyPaths &
     }
     const char *home = getenv("HOME");
     if (home && home[0]) return ui::String::format("%s/.local/share/apps", home);
-    return ui::String("/tmp/brisa-user-apps");
+    return ui::String::format("/tmp/brisa-user-apps-%u", static_cast<unsigned>(getuid()));
 }
 
 ui::String resolve_pins_path(const ConfigStore *cfg, const AppsNotifyPaths &paths) {
@@ -118,7 +118,7 @@ ui::String resolve_pins_path(const ConfigStore *cfg, const AppsNotifyPaths &path
     }
     const char *rt = getenv("XDG_RUNTIME_DIR");
     if (rt && rt[0]) return ui::String::format("%s/desktop-pins.conf", rt);
-    return ui::String("/tmp/brisa-pins.conf");
+    return ui::String::format("/tmp/brisa-pins-%u.conf", static_cast<unsigned>(getuid()));
 }
 
 ui::String resolve_persistent_pins_path(const ConfigStore *cfg, const AppsNotifyPaths &paths) {
@@ -137,7 +137,7 @@ ui::String resolve_notify_sock(const AppsNotifyPaths &paths) {
     if (paths.notify_sock && paths.notify_sock[0]) return ui::String(paths.notify_sock);
     const char *rt = getenv("XDG_RUNTIME_DIR");
     if (rt && rt[0]) return ui::String::format("%s/notify.sock", rt);
-    return ui::String("/tmp/brisa-notify.sock");
+    return ui::String::format("/tmp/brisa-notify-%u.sock", static_cast<unsigned>(getuid()));
 }
 
 void load_apps_dir(const char *dir_path, ui::Vec<AppEntryInfo> &apps) {
