@@ -48,10 +48,13 @@ class SearchIndex {
         SearchItem item;
         ui::String folded_title_en;
         ui::String folded_title_es;
+        ui::String folded_title_act;
         ui::String folded_desc_en;
         ui::String folded_desc_es;
+        ui::String folded_desc_act;
         ui::String folded_cat_en;
         ui::String folded_cat_es;
+        ui::String folded_cat_act;
         ui::String folded_keywords;
         ui::String folded_id;
     };

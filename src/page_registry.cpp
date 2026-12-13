@@ -1,8 +1,26 @@
 #include "page_registry.hpp"
 
+#include "i18n_local.hpp"
+
 #include <string.h>
 
 namespace settings {
+
+const char *page_title(const PageMeta &m) {
+    if (!m.id || !m.id[0]) {
+        return loc_str(m.title_en, m.title_es);
+    }
+    ui::String key = ui::String::format("settings.page.%s.title", m.id);
+    return tr_or(key.c_str(), loc_str(m.title_en, m.title_es));
+}
+
+const char *page_subtitle(const PageMeta &m) {
+    if (!m.id || !m.id[0]) {
+        return loc_str(m.subtitle_en, m.subtitle_es);
+    }
+    ui::String key = ui::String::format("settings.page.%s.subtitle", m.id);
+    return tr_or(key.c_str(), loc_str(m.subtitle_en, m.subtitle_es));
+}
 
 PageRegistry::~PageRegistry() {
     for (size_t i = 0; i < pages_.size(); i++) {
