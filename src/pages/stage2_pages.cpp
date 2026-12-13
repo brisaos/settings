@@ -173,8 +173,8 @@ class SystemPage : public SettingsPage {
         ui::String up = format_uptime_human(s.uptime_seconds, is_spanish_locale());
         ui::String sub = ui::String::format(
             "%s %s (%s) · %s (%d %s) · %s: %s", s.kernel_name.c_str(), s.kernel_release.c_str(),
-            s.arch.c_str(), s.cpu_model.c_str(), s.cpu_cores, loc_str("cores", "núcleos"),
-            loc_str("Uptime", "Activo"), up.c_str());
+            s.arch.c_str(), s.cpu_model.c_str(), s.cpu_cores, tr("settings.core.cores"),
+            tr("settings.sys.uptime"), up.c_str());
         about_card_->set_title(title.c_str());
         about_card_->set_subtitle(sub.c_str());
 
@@ -207,11 +207,11 @@ class SystemPage : public SettingsPage {
         }
 
         ui::String boot_s = ui::String::format("%s: %s · %s",
-                                               loc_str("Firmware", "Firmware"),
+                                               tr("settings.sys.firmware"),
                                                s.uefi_boot ? "UEFI" : "Legacy BIOS",
                                                s.is_brisa_runtime
-                                                   ? loc_str("BrisaOS kernel", "Kernel BrisaOS")
-                                                   : loc_str("Host preview", "Vista en host"));
+                                                   ? tr("settings.sys.brisaos_kernel")
+                                                   : tr("settings.sys.host_preview"));
         boot_lbl_->set_text(boot_s.c_str());
         if (!s.kernel_cmdline.empty()) {
             ui::String cmd = ui::String::format("cmdline: %s", s.kernel_cmdline.c_str());
@@ -223,12 +223,12 @@ class SystemPage : public SettingsPage {
 
         if (s.battery_present) {
             ui::String bt = ui::String::format("%s · %d%%",
-                                               loc_str("Battery", "Batería"), s.battery_pct);
+                                               tr("settings.sys.battery"), s.battery_pct);
             ui::String bsub = ui::String::format(
-                "%s: %s · AC: %s", loc_str("Status", "Estado"),
+                "%s: %s · AC: %s", tr("settings.sys.status"),
                 s.battery_status.empty() ? "Unknown" : s.battery_status.c_str(),
-                s.ac_online ? loc_str("Connected", "Conectado")
-                            : loc_str("On battery", "Con batería"));
+                s.ac_online ? tr("settings.sys.connected")
+                            : tr("settings.sys.on_battery"));
             ui::String bpill = ui::String::format("%d%%", s.battery_pct);
             battery_card_->set_title(bt.c_str());
             battery_card_->set_subtitle(bsub.c_str());
@@ -248,11 +248,11 @@ class SystemPage : public SettingsPage {
         if (ctx_ && ctx_->config) {
             bool sb = ctx_->config->is_sandboxed();
             cfg_exp_->set_summary_pill(
-                sb ? loc_str("Sandbox", "Sandbox") : loc_str("Live OS", "Sistema"),
+                sb ? tr("settings.sys.sandbox") : tr("settings.sys.live_os"),
                 sb ? PillTone::Warning : PillTone::Success);
-            ui::String cp = ui::String::format("%s: %s", loc_str("Config file", "Archivo config"),
+            ui::String cp = ui::String::format("%s: %s", tr("settings.sys.config_file"),
                                                ctx_->config->config_path().c_str());
-            ui::String rp = ui::String::format("%s: %s", loc_str("Runtime dir", "Dir runtime"),
+            ui::String rp = ui::String::format("%s: %s", tr("settings.sys.runtime_dir"),
                                                ctx_->config->runtime_dir().c_str());
             cfg_path_lbl_->set_text(cp.c_str());
             rt_path_lbl_->set_text(rp.c_str());
@@ -333,13 +333,27 @@ class SystemPage : public SettingsPage {
             it.setting_id = "system.services";
             it.page_id = "system";
             it.icon = "terminal";
-            it.title_en = "System Services & Logs";
-            it.title_es = "Servicios y registros del sistema";
-            it.desc_en = "Inspect /etc/services.d daemons, PIDs, init.log, and kern.log";
-            it.desc_es = "Inspeccionar servicios de init, PIDs, init.log y kern.log";
+            it.title_en = "System Services (/etc/services.d)";
+            it.title_es = "Servicios del sistema (/etc/services.d)";
+            it.desc_en = "Inspect /etc/services.d daemons, dependencies, and live PIDs";
+            it.desc_es = "Inspeccionar servicios de init, dependencias y PIDs activos";
             it.category_en = "System";
             it.category_es = "Sistema";
-            it.keywords = "services daemons pid init log kern dmesg servicios registros";
+            it.keywords = "services daemons pid init servicios demonios";
+            index.add(ui::move(it));
+        }
+        {
+            SearchItem it;
+            it.setting_id = "system.logs";
+            it.page_id = "system";
+            it.icon = "info";
+            it.title_en = "Boot & Kernel Logs";
+            it.title_es = "Registros de inicio y kernel";
+            it.desc_en = "View persistent /var/log/init.log and /var/log/kern.log";
+            it.desc_es = "Ver registros persistentes /var/log/init.log y /var/log/kern.log";
+            it.category_en = "System";
+            it.category_es = "Sistema";
+            it.keywords = "boot kernel log init.log kern.log dmesg syslog registros inicio";
             index.add(ui::move(it));
         }
         {
@@ -365,6 +379,7 @@ class SystemPage : public SettingsPage {
         if (strcmp(setting_id, "system.storage") == 0) return storage_exp_;
         if (strcmp(setting_id, "system.power") == 0) return power_card_;
         if (strcmp(setting_id, "system.services") == 0) return svc_exp_;
+        if (strcmp(setting_id, "system.logs") == 0) return log_exp_;
         if (strcmp(setting_id, "system.config") == 0) return cfg_exp_;
         return nullptr;
     }
@@ -381,6 +396,8 @@ class SystemPage : public SettingsPage {
             power_card_->set_highlight(strength);
         } else if (strcmp(setting_id, "system.services") == 0 && svc_exp_) {
             svc_exp_->set_highlight(strength);
+        } else if (strcmp(setting_id, "system.logs") == 0 && log_exp_) {
+            log_exp_->set_highlight(strength);
         } else if (strcmp(setting_id, "system.config") == 0 && cfg_exp_) {
             cfg_exp_->set_highlight(strength);
         }
@@ -388,39 +405,31 @@ class SystemPage : public SettingsPage {
 
     void refresh_locale() override {
         if (!sec_about_) return;
-        sec_about_->set_title(loc_str("About This Device", "Acerca de este equipo"));
-        if (rename_btn_) rename_btn_->set_label(loc_str("Rename", "Renombrar"));
-        if (copy_btn_) copy_btn_->set_label(loc_str("Copy specs", "Copiar datos"));
-        sec_mem_->set_title(loc_str("Memory, zram & Boot", "Memoria, zram y arranque"));
-        mem_exp_->set_title(loc_str("Memory & Compressed Swap", "Memoria y swap comprimido"));
-        mem_exp_->set_subtitle(loc_str("Live telemetry from /proc/meminfo & zram0",
-                                       "Telemetría en vivo de /proc/meminfo y zram0"));
-        sec_storage_->set_title(loc_str("Storage & Drives", "Almacenamiento y unidades"));
-        storage_exp_->set_title(loc_str("Mounted Filesystems", "Sistemas de archivos montados"));
+        sec_about_->set_title(tr("settings.sys.about_this_device"));
+        if (rename_btn_) rename_btn_->set_label(tr("settings.sys.rename"));
+        if (copy_btn_) copy_btn_->set_label(tr("settings.core.copy_specs"));
+        sec_mem_->set_title(tr("settings.sys.memory_zram_boot"));
+        mem_exp_->set_title(tr("settings.sys.memory_compressed_swap"));
+        mem_exp_->set_subtitle(tr("settings.sys.live_telemetry_from_proc_meminfo_zra"));
+        sec_storage_->set_title(tr("settings.core.storage_drives"));
+        storage_exp_->set_title(tr("settings.sys.mounted_filesystems"));
         storage_exp_->set_subtitle(
-            loc_str("Disk capacity bars and safe USB ejection",
-                    "Uso de disco y expulsión segura de unidades USB"));
-        sec_power_->set_title(loc_str("Power & Battery", "Energía y batería"));
-        power_card_->set_title(loc_str("Power Actions", "Acciones de energía"));
+            tr("settings.sys.disk_capacity_bars_and_safe_usb_ejec"));
+        sec_power_->set_title(tr("settings.sys.power_battery"));
+        power_card_->set_title(tr("settings.sys.power_actions"));
         power_card_->set_subtitle(
-            loc_str("Request clean init shutdown or system restart",
-                    "Solicitar apagado o reinicio limpio mediante init"));
-        if (reboot_btn_) reboot_btn_->set_label(loc_str("Restart", "Reiniciar"));
-        if (poweroff_btn_) poweroff_btn_->set_label(loc_str("Shut down", "Apagar"));
-        sec_services_->set_title(loc_str("Services & System Logs", "Servicios y registros"));
-        svc_exp_->set_title(loc_str("Supervised Services (/etc/services.d)",
-                                    "Servicios supervisados (/etc/services.d)"));
+            tr("settings.sys.request_clean_init_shutdown_or_syste"));
+        if (reboot_btn_) reboot_btn_->set_label(tr("settings.sys.restart"));
+        if (poweroff_btn_) poweroff_btn_->set_label(tr("settings.sys.shut_down"));
+        sec_services_->set_title(tr("settings.sys.services_system_logs"));
+        svc_exp_->set_title(tr("settings.sys.supervised_services_etc_services_d"));
         svc_exp_->set_subtitle(
-            loc_str("Unit dependencies, restart policy, and live PIDs",
-                    "Dependencias de unidad, política de reinicio y PIDs activos"));
-        log_exp_->set_title(loc_str("Persistent Boot & Kernel Logs",
-                                    "Registros persistentes de inicio y kernel"));
-        log_exp_->set_subtitle(loc_str("Tail of /var/log/init.log and /var/log/kern.log",
-                                       "Últimas líneas de /var/log/init.log y /var/log/kern.log"));
-        sec_cfg_->set_title(loc_str("Configuration Storage", "Almacenamiento de ajustes"));
-        cfg_exp_->set_title(loc_str("Settings Persistence", "Persistencia de ajustes"));
-        cfg_exp_->set_subtitle(loc_str("Atomic INI configuration and runtime sync paths",
-                                       "Configuración INI atómica y rutas de sincronización"));
+            tr("settings.sys.unit_dependencies_restart_policy_and"));
+        log_exp_->set_title(tr("settings.sys.persistent_boot_kernel_logs"));
+        log_exp_->set_subtitle(tr("settings.sys.tail_of_var_log_init_log_and_var_log"));
+        sec_cfg_->set_title(tr("settings.sys.configuration_storage"));
+        cfg_exp_->set_title(tr("settings.sys.settings_persistence"));
+        cfg_exp_->set_subtitle(tr("settings.sys.atomic_ini_configuration_and_runtime"));
         on_refresh();
     }
 
@@ -440,7 +449,7 @@ class SystemPage : public SettingsPage {
         ui::clipboard().set_text(clip.c_str());
         if (ctx_ && ctx_->show_toast) {
             ctx_->show_toast(
-                loc_str("Copied device specifications", "Especificaciones copiadas"), false, nullptr);
+                tr("settings.sys.copied_device_specifications"), false, nullptr);
         }
     }
 
@@ -465,11 +474,9 @@ class SystemPage : public SettingsPage {
             rename_dialog_->set_content(body);
         }
 
-        rename_dialog_->set_title(loc_str("Rename this device", "Cambiar nombre del equipo"));
-        rename_dialog_->set_buttons(loc_str("Save", "Guardar"), loc_str("Cancel", "Cancelar"));
-        rename_hint_lbl_->set_text(loc_str(
-            "Enter 1–63 characters using letters, numbers, and hyphens (-).",
-            "Ingresá 1 a 63 caracteres usando letras, números y guiones (-)."));
+        rename_dialog_->set_title(tr("settings.sys.rename_this_device"));
+        rename_dialog_->set_buttons(tr("settings.sys.save"), tr("settings.core.cancel"));
+        rename_hint_lbl_->set_text(tr("settings.sys.enter_1_63_characters_using_letters"));
         rename_input_->set_text(cur.hostname.c_str());
         rename_err_lbl_->set_visible(false);
 
@@ -478,15 +485,19 @@ class SystemPage : public SettingsPage {
             ui::String err;
             ui::String next = rename_input_->text();
             if (!apply_hostname(next.c_str(), ctx_ ? ctx_->config : nullptr, SysInfoPaths(), &err)) {
-                if (ctx_ && ctx_->show_toast) {
-                    ctx_->show_toast(err.c_str(), true, nullptr);
+                rename_err_lbl_->set_text(err.c_str());
+                rename_err_lbl_->set_color(ui::active_theme().danger);
+                rename_err_lbl_->set_visible(true);
+                if (ctx_ && ctx_->host) {
+                    rename_dialog_->show(ctx_->host);
+                    ctx_->host->set_focus(rename_input_, true);
                 }
                 return;
             }
             on_refresh();
             if (ctx_ && ctx_->show_toast) {
                 ui::String msg = ui::String::format("%s: %s",
-                                                    loc_str("Hostname updated", "Equipo renombrado"),
+                                                    tr("settings.sys.hostname_updated"),
                                                     next.c_str());
                 ctx_->show_toast(msg.c_str(), false, nullptr);
             }
@@ -504,19 +515,15 @@ class SystemPage : public SettingsPage {
             power_dialog_ = new ui::Dialog();
         }
         if (action == PowerAction::Reboot) {
-            power_dialog_->set_title(loc_str("Restart BrisaOS?", "¿Reiniciar BrisaOS?"));
-            power_dialog_->set_message(loc_str(
-                "Sends SIGUSR2 to PID 1 init for a clean filesystem sync and reboot.",
-                "Envía SIGUSR2 a init (PID 1) para sincronizar discos y reiniciar."));
-            power_dialog_->set_buttons(loc_str("Restart", "Reiniciar"),
-                                       loc_str("Cancel", "Cancelar"));
+            power_dialog_->set_title(tr("settings.sys.restart_brisaos"));
+            power_dialog_->set_message(tr("settings.sys.sends_sigusr2_to_pid_1_init_for_a_cl"));
+            power_dialog_->set_buttons(tr("settings.sys.restart"),
+                                       tr("settings.core.cancel"));
         } else {
-            power_dialog_->set_title(loc_str("Shut down BrisaOS?", "¿Apagar BrisaOS?"));
-            power_dialog_->set_message(loc_str(
-                "Sends SIGTERM to PID 1 init for a clean unmount and power off.",
-                "Envía SIGTERM a init (PID 1) para desmontar discos y apagar."));
-            power_dialog_->set_buttons(loc_str("Shut down", "Apagar"),
-                                       loc_str("Cancel", "Cancelar"));
+            power_dialog_->set_title(tr("settings.sys.shut_down_brisaos"));
+            power_dialog_->set_message(tr("settings.sys.sends_sigterm_to_pid_1_init_for_a_cl"));
+            power_dialog_->set_buttons(tr("settings.sys.shut_down"),
+                                       tr("settings.core.cancel"));
         }
         power_dialog_->on_result = [this](ui::DialogResult res) {
             if (res != ui::DialogResult::Primary) return;
@@ -537,7 +544,7 @@ class SystemPage : public SettingsPage {
 
         if (st.mounts.empty()) {
             auto *empty_lbl = new ui::Label(
-                loc_str("No mounted filesystems reported", "Sin sistemas de archivos montados"),
+                tr("settings.sys.no_mounted_filesystems_reported"),
                 ui::TextStyle::Caption);
             empty_lbl->set_secondary(true);
             storage_exp_->body()->add_child(empty_lbl);
@@ -583,16 +590,15 @@ class SystemPage : public SettingsPage {
 
             if (m.removable) {
                 ui::String mp_copy = m.mountpoint;
-                auto *ej = new ui::Button(loc_str("Eject", "Expulsar"), ui::ButtonVariant::Standard);
+                auto *ej = new ui::Button(tr("settings.sys.eject"), ui::ButtonVariant::Standard);
                 ej->on_click = [this, ej, mp_copy]() {
                     ui::String err;
                     if (eject_removable_mount(mp_copy.c_str(), ctx_ ? ctx_->config : nullptr,
                                               StoragePaths(), true, &err)) {
                         ej->set_enabled(false);
-                        ej->set_label(loc_str("Ejected", "Expulsado"));
+                        ej->set_label(tr("settings.sys.ejected"));
                         if (ctx_ && ctx_->show_toast) {
-                            ctx_->show_toast(loc_str("Safe to remove drive",
-                                                     "Ya podés retirar la unidad"),
+                            ctx_->show_toast(tr("settings.sys.safe_to_remove_drive"),
                                              false, nullptr);
                         }
                     } else if (ctx_ && ctx_->show_toast) {
@@ -613,6 +619,14 @@ class SystemPage : public SettingsPage {
             }
             storage_exp_->body()->add_child(box);
         }
+        if (st.mounts.size() > shown) {
+            ui::String trunc = ui::String::format(
+                tr("settings.sys.showing_zu_of_zu_mounted_filesystems"),
+                shown, st.mounts.size());
+            auto *tlbl = new ui::Label(trunc.c_str(), ui::TextStyle::Caption);
+            tlbl->set_secondary(true);
+            storage_exp_->body()->add_child(tlbl);
+        }
     }
 
     void populate_services() {
@@ -622,17 +636,16 @@ class SystemPage : public SettingsPage {
 
         if (ss.entries.empty()) {
             auto *empty = new ui::Label(
-                loc_str("No /etc/services.d/*.conf units found on host",
-                        "No se encontraron unidades en /etc/services.d"),
+                tr("settings.sys.no_etc_services_d_conf_units_found_o"),
                 ui::TextStyle::Caption);
             empty->set_secondary(true);
             svc_exp_->body()->add_child(empty);
-            svc_exp_->set_summary_pill(loc_str("Host", "Host"), PillTone::Neutral);
+            svc_exp_->set_summary_pill(tr("settings.sys.host"), PillTone::Neutral);
             return;
         }
 
         ui::String sp = ui::String::format("%d / %zu %s", ss.running_count, ss.entries.size(),
-                                           loc_str("active", "activos"));
+                                           tr("settings.sys.active"));
         svc_exp_->set_summary_pill(sp.c_str(),
                                    ss.running_count > 0 ? PillTone::Success : PillTone::Neutral);
 
@@ -659,10 +672,10 @@ class SystemPage : public SettingsPage {
                 ui::String ptxt = ui::String::format("PID %d", e.pid);
                 row->add_child(new StatusPill(ptxt.c_str(), PillTone::Success, true, false));
             } else if (e.oneshot) {
-                row->add_child(new StatusPill(loc_str("Oneshot", "Único"), PillTone::Neutral, true,
+                row->add_child(new StatusPill(tr("settings.sys.oneshot"), PillTone::Neutral, true,
                                               false));
             } else {
-                row->add_child(new StatusPill(loc_str("Stopped", "Detenido"), PillTone::Warning,
+                row->add_child(new StatusPill(tr("settings.sys.stopped"), PillTone::Warning,
                                               true, false));
             }
             svc_exp_->body()->add_child(row);
@@ -684,8 +697,7 @@ class SystemPage : public SettingsPage {
         if (tail.empty()) {
             ui::String empty = ui::String::format(
                 "%s %s", path,
-                loc_str("is not available in host preview (populates on BrisaOS boot).",
-                        "no está disponible en vista host (se llena al iniciar BrisaOS)."));
+                tr("settings.sys.is_not_available_in_host_preview_pop"));
             log_text_lbl_->set_text(empty.c_str());
             log_exp_->set_summary_pill(show_kern_log_ ? "kern.log" : "init.log", PillTone::Neutral);
         } else {
@@ -818,33 +830,29 @@ class LockScreenPage : public SettingsPage {
         AuthProfile p = load_auth_profile(ctx_ ? ctx_->config : nullptr);
         ui::String title = ui::String::format("%s (@%s)", p.display_name.c_str(), p.username.c_str());
         ui::String sub = p.password_required
-                             ? loc_str("Password protected (SHA-256 salted hash)",
-                                       "Protegido con contraseña (hash SHA-256 con sal)")
-                             : loc_str("Unlocked on click — set a password to require sign-in",
-                                       "Desbloqueo directo — definí una contraseña para proteger");
+                             ? tr("settings.sys.password_protected_sha_256_salted_ha")
+                             : tr("settings.sys.unlocked_on_click_set_a_password_to");
         profile_card_->set_title(title.c_str());
         profile_card_->set_subtitle(sub.c_str());
 
         if (pw_status_pill_) {
-            pw_status_pill_->set_text(p.password_required ? loc_str("Protected", "Protegido")
-                                                          : loc_str("No password", "Sin clave"));
+            pw_status_pill_->set_text(p.password_required ? tr("settings.core.protected")
+                                                          : tr("settings.core.no_password"));
             pw_status_pill_->set_tone(p.password_required ? PillTone::Success : PillTone::Neutral);
         }
         if (auth_exp_) {
             bool sb = ctx_ && ctx_->config && ctx_->config->is_sandboxed();
             auth_exp_->set_summary_pill(
-                sb ? loc_str("Sandbox", "Sandbox") : loc_str("Active", "Activo"),
+                sb ? tr("settings.sys.sandbox") : tr("settings.sys.active_2"),
                 sb ? PillTone::Warning : PillTone::Success);
         }
         if (auth_path_lbl_) {
-            ui::String sp = ui::String::format("%s: %s", loc_str("Auth file", "Archivo auth"),
+            ui::String sp = ui::String::format("%s: %s", tr("settings.sys.auth_file"),
                                                p.source_path.c_str());
             auth_path_lbl_->set_text(sp.c_str());
         }
         if (auth_note_lbl_) {
-            auth_note_lbl_->set_text(loc_str(
-                "Used directly by BrisaOS desktop-shell (Win+L). Multi-user accounts arrive in Phase 12.1.",
-                "Usado directamente por desktop-shell (Win+L). Las cuentas multiusuario llegan en la Fase 12.1."));
+            auth_note_lbl_->set_text(tr("settings.sys.used_directly_by_brisaos_desktop_she"));
         }
     }
 
@@ -862,8 +870,8 @@ class LockScreenPage : public SettingsPage {
         it.keywords = "lock screen password user account auth brisa-auth win+l bloqueo contrasena perfil";
         it.value_provider = [this]() {
             const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
-            return load_auth_profile(cfg).password_required ? loc_str("Protected", "Protegido")
-                                                            : loc_str("No password", "Sin clave");
+            return load_auth_profile(cfg).password_required ? tr("settings.core.protected")
+                                                            : tr("settings.core.no_password");
         };
         index.add(ui::move(it));
     }
@@ -881,14 +889,12 @@ class LockScreenPage : public SettingsPage {
 
     void refresh_locale() override {
         if (!sec_profile_) return;
-        sec_profile_->set_title(loc_str("Sign-in & Lock Profile", "Perfil de acceso y bloqueo"));
-        if (edit_btn_) edit_btn_->set_label(loc_str("Configure", "Configurar"));
-        sec_details_->set_title(loc_str("Authentication Backend", "Almacenamiento de acceso"));
-        auth_exp_->set_title(loc_str("BrisaOS Lock Storage (/etc/brisa-auth.conf)",
-                                     "Almacenamiento de bloqueo (/etc/brisa-auth.conf)"));
+        sec_profile_->set_title(tr("settings.sys.sign_in_lock_profile"));
+        if (edit_btn_) edit_btn_->set_label(tr("settings.sys.configure"));
+        sec_details_->set_title(tr("settings.sys.authentication_backend"));
+        auth_exp_->set_title(tr("settings.sys.brisaos_lock_storage_etc_brisa_auth"));
         auth_exp_->set_subtitle(
-            loc_str("Read by desktop-shell lock screen on Win+L",
-                    "Leído por la pantalla de bloqueo al pulsar Win+L"));
+            tr("settings.sys.read_by_desktop_shell_lock_screen_on"));
         on_refresh();
     }
 
@@ -910,37 +916,52 @@ class LockScreenPage : public SettingsPage {
             conf_pw_input_ = new ui::TextBox("Confirm new password");
             conf_pw_input_->set_password(true);
             clear_pw_cb_ = new ui::CheckBox("Remove password", ui::CheckState::Unchecked);
+            lock_err_lbl_ = new ui::Label("", ui::TextStyle::Caption);
+            lock_err_lbl_->set_color(ui::active_theme().danger);
+            lock_err_lbl_->set_visible(false);
 
             body->add_child(disp_input_);
             body->add_child(cur_pw_input_);
             body->add_child(new_pw_input_);
             body->add_child(conf_pw_input_);
             body->add_child(clear_pw_cb_);
+            body->add_child(lock_err_lbl_);
             lock_dialog_->set_content(body);
         }
 
-        lock_dialog_->set_title(loc_str("Lock Profile & Password", "Perfil y contraseña de bloqueo"));
-        lock_dialog_->set_buttons(loc_str("Save", "Guardar"), loc_str("Cancel", "Cancelar"));
+        lock_dialog_->set_title(tr("settings.sys.lock_profile_password"));
+        lock_dialog_->set_buttons(tr("settings.sys.save"), tr("settings.core.cancel"));
         disp_input_->set_text(cur.display_name.c_str());
-        disp_input_->set_placeholder(loc_str("Display name", "Nombre visible"));
+        disp_input_->set_placeholder(tr("settings.sys.display_name"));
         cur_pw_input_->set_text("");
-        cur_pw_input_->set_placeholder(loc_str("Current password", "Contraseña actual"));
+        cur_pw_input_->set_placeholder(tr("settings.sys.current_password"));
         cur_pw_input_->set_visible(cur.password_required);
         new_pw_input_->set_text("");
         new_pw_input_->set_placeholder(
-            loc_str("New password (blank keeps current)", "Nueva contraseña (vacío la mantiene)"));
+            tr("settings.sys.new_password_blank_keeps_current"));
         conf_pw_input_->set_text("");
-        conf_pw_input_->set_placeholder(loc_str("Confirm new password", "Confirmar nueva contraseña"));
+        conf_pw_input_->set_placeholder(tr("settings.sys.confirm_new_password"));
         clear_pw_cb_->set_checked(false);
-        clear_pw_cb_->set_label(loc_str("Remove lock screen password",
-                                        "Quitar contraseña de bloqueo"));
+        clear_pw_cb_->set_label(tr("settings.sys.remove_lock_screen_password"));
         clear_pw_cb_->set_visible(cur.password_required);
+        lock_err_lbl_->set_visible(false);
 
         lock_dialog_->on_result = [this](ui::DialogResult res) {
             auto clear_inputs = [this]() {
                 if (cur_pw_input_) cur_pw_input_->set_text("");
                 if (new_pw_input_) new_pw_input_->set_text("");
                 if (conf_pw_input_) conf_pw_input_->set_text("");
+            };
+            auto show_inline_err = [this](const char *msg, ui::Widget *focus_w) {
+                if (lock_err_lbl_) {
+                    lock_err_lbl_->set_text(msg);
+                    lock_err_lbl_->set_color(ui::active_theme().danger);
+                    lock_err_lbl_->set_visible(true);
+                }
+                if (ctx_ && ctx_->host) {
+                    lock_dialog_->show(ctx_->host);
+                    if (focus_w) ctx_->host->set_focus(focus_w, true);
+                }
             };
             if (res != ui::DialogResult::Primary) {
                 clear_inputs();
@@ -949,24 +970,16 @@ class LockScreenPage : public SettingsPage {
             AuthProfile check = load_auth_profile(ctx_ ? ctx_->config : nullptr);
             if (check.password_required &&
                 !verify_lock_password(check, cur_pw_input_->text().c_str())) {
-                clear_inputs();
-                if (ctx_ && ctx_->show_toast) {
-                    ctx_->show_toast(loc_str("Current password is incorrect",
-                                             "La contraseña actual es incorrecta"),
-                                     true, nullptr);
-                }
+                show_inline_err(tr("settings.sys.current_password_is_incorrect"),
+                                cur_pw_input_);
                 return;
             }
             bool remove_pw = clear_pw_cb_->checked();
             ui::String np = new_pw_input_->text();
             ui::String cp = conf_pw_input_->text();
-            clear_inputs();
             if (!remove_pw && np != cp) {
-                if (ctx_ && ctx_->show_toast) {
-                    ctx_->show_toast(loc_str("New passwords do not match",
-                                             "Las nuevas contraseñas no coinciden"),
-                                     true, nullptr);
-                }
+                show_inline_err(tr("settings.sys.new_passwords_do_not_match"),
+                                conf_pw_input_);
                 return;
             }
             ui::String err;
@@ -974,14 +987,13 @@ class LockScreenPage : public SettingsPage {
                                    (!remove_pw && !np.empty()) ? np.c_str() : nullptr,
                                    remove_pw, ctx_ ? ctx_->config : nullptr,
                                    "/etc/brisa-auth.conf", &err)) {
-                if (ctx_ && ctx_->show_toast) {
-                    ctx_->show_toast(err.c_str(), true, nullptr);
-                }
+                show_inline_err(err.c_str(), disp_input_);
                 return;
             }
+            clear_inputs();
             on_refresh();
             if (ctx_ && ctx_->show_toast) {
-                ctx_->show_toast(loc_str("Lock profile updated", "Perfil de bloqueo actualizado"),
+                ctx_->show_toast(tr("settings.sys.lock_profile_updated"),
                                  false, nullptr);
             }
         };
@@ -1005,6 +1017,7 @@ class LockScreenPage : public SettingsPage {
     ui::TextBox *new_pw_input_ = nullptr;
     ui::TextBox *conf_pw_input_ = nullptr;
     ui::CheckBox *clear_pw_cb_ = nullptr;
+    ui::Label *lock_err_lbl_ = nullptr;
 };
 
 } // namespace

@@ -876,6 +876,12 @@ void ExpanderCard::on_hover_changed(bool hovered) {
     }
 }
 
+void ExpanderCard::ensure_child_visible(gfx::Rect) {
+    if (!expanded_) {
+        set_expanded(true);
+    }
+}
+
 /* ---------------- ToastBanner ---------------- */
 
 ToastBanner::ToastBanner()
@@ -884,8 +890,10 @@ ToastBanner::ToastBanner()
       undo_rect_{0, 0, 0, 0},
       close_rect_{0, 0, 0, 0},
       hover_undo_(false),
-      hover_close_(false) {
+      hover_close_(false),
+      focus_slot_(1) {
     set_visible(false);
+    set_focusable(false);
 }
 
 void ToastBanner::show(const char *message, bool is_error, ui::Callback<void()> undo_cb) {
@@ -895,7 +903,10 @@ void ToastBanner::show(const char *message, bool is_error, ui::Callback<void()> 
     shown_ = !message_.empty();
     hover_undo_ = false;
     hover_close_ = false;
+    focus_slot_ = undo_cb_ ? 0 : 1;
     set_visible(shown_);
+    set_focusable(shown_);
+    set_accessible_name(message_.c_str());
     compute_button_rects();
     invalidate_layout();
     invalidate();
@@ -909,11 +920,24 @@ void ToastBanner::dismiss() {
     undo_cb_ = nullptr;
     hover_undo_ = false;
     hover_close_ = false;
+    set_focusable(false);
     set_visible(false);
     invalidate_layout();
     if (on_dismissed) {
         on_dismissed();
     }
+}
+
+bool ToastBanner::trigger_undo() {
+    if (!shown_ || !undo_cb_) {
+        return false;
+    }
+    ui::Callback<void()> cb = ui::move(undo_cb_);
+    dismiss();
+    if (cb) {
+        cb();
+    }
+    return true;
 }
 
 void ToastBanner::compute_button_rects() {
@@ -924,7 +948,7 @@ void ToastBanner::compute_button_rects() {
     }
     close_rect_ = gfx::Rect{bounds_.x + bounds_.w - 34, bounds_.y + (bounds_.h - 24) / 2, 24, 24};
     if (undo_cb_) {
-        const char *ul = loc_str("Undo", "Deshacer");
+        const char *ul = tr("settings.card.undo");
         gfx::TextMetrics um = ui::fonts().measure(ui::FontRole::SemiBold, 12u, ul, strlen(ul));
         int32_t uw = ui::max(54, um.width + 18);
         undo_rect_ = gfx::Rect{close_rect_.x - uw - 6, bounds_.y + (bounds_.h - 26) / 2, uw, 26};
@@ -942,7 +966,7 @@ ui::Size ToastBanner::measure(ui::Size available) {
         ui::fonts().measure(ui::FontRole::Regular, 13u, message_.c_str(), message_.size());
     int32_t w = 14 + 18 + 10 + mm.width + 14 + 28;
     if (undo_cb_) {
-        const char *ul = loc_str("Undo", "Deshacer");
+        const char *ul = tr("settings.card.undo");
         gfx::TextMetrics um = ui::fonts().measure(ui::FontRole::SemiBold, 12u, ul, strlen(ul));
         w += ui::max(54, um.width + 18) + 8;
     }
@@ -989,7 +1013,7 @@ void ToastBanner::paint(ui::PaintContext &ctx) {
                               hover_undo_ ? th.accent_hover : th.accent_subtle);
         const gfx::Font *fu = ui::fonts().get(ui::FontRole::SemiBold, 12u, ctx.scale_120());
         if (fu && fu->valid()) {
-            const char *ul = loc_str("Undo", "Deshacer");
+            const char *ul = tr("settings.card.undo");
             gfx::TextMetrics um = ui::fonts().measure(ui::FontRole::SemiBold, 12u, ul, strlen(ul));
             int32_t lh = ui::phys_to_logical(fu->line_height(), ctx.scale_120());
             ctx.draw_text(*fu, undo_rect_.x + (undo_rect_.w - um.width) / 2,
@@ -1002,6 +1026,13 @@ void ToastBanner::paint(ui::PaintContext &ctx) {
         ctx.fill_rounded_rect(close_rect_, th.radius_control, th.ctrl_hover);
     }
     ui::icons().draw(ctx, "close", close_rect_.x + 5, close_rect_.y + 5, 14, th.text_secondary);
+
+    if (focus_visible_) {
+        gfx::Rect fr = (focus_slot_ == 0 && undo_rect_.w > 0) ? undo_rect_ : close_rect_;
+        if (!fr.empty()) {
+            ui::draw_focus_indicator(ctx, fr, th.radius_control);
+        }
+    }
 }
 
 bool ToastBanner::on_pointer(const ui::PointerEvent &ev) {
@@ -1023,11 +1054,7 @@ bool ToastBanner::on_pointer(const ui::PointerEvent &ev) {
     }
     if (ev.kind == ui::PointerEventKind::Up && ev.button == ui::MouseButton::Left) {
         if (undo_rect_.w > 0 && pt_in_rect(undo_rect_, ev.x, ev.y)) {
-            ui::Callback<void()> cb = ui::move(undo_cb_);
-            dismiss();
-            if (cb) {
-                cb();
-            }
+            trigger_undo();
             return true;
         }
         if (pt_in_rect(close_rect_, ev.x, ev.y)) {
@@ -1037,6 +1064,37 @@ bool ToastBanner::on_pointer(const ui::PointerEvent &ev) {
         return true;
     }
     return false;
+}
+
+bool ToastBanner::on_key(const ui::KeyEvent &ev) {
+    if (!shown_ || ev.kind != ui::KeyEventKind::Down) {
+        return false;
+    }
+    if (ev.keycode == KEY_ESC) {
+        dismiss();
+        return true;
+    }
+    if ((ev.keycode == KEY_LEFT || ev.keycode == KEY_RIGHT) && undo_cb_) {
+        focus_slot_ = (focus_slot_ == 0) ? 1 : 0;
+        invalidate();
+        return true;
+    }
+    if (ev.keycode == KEY_ENTER || ev.keycode == KEY_KPENTER || ev.keycode == KEY_SPACE) {
+        if (focus_slot_ == 0 && undo_cb_) {
+            trigger_undo();
+        } else {
+            dismiss();
+        }
+        return true;
+    }
+    return false;
+}
+
+void ToastBanner::on_focus_changed(bool focused) {
+    if (focused) {
+        focus_slot_ = undo_cb_ ? 0 : 1;
+    }
+    invalidate();
 }
 
 void ToastBanner::on_hover_changed(bool hovered) {

@@ -21,12 +21,12 @@ namespace {
 const char *theme_mode_label(ui::ThemeMode m) {
     switch (m) {
     case ui::ThemeMode::Dark:
-        return loc_str("Dark", "Oscuro");
+        return tr("settings.core.dark");
     case ui::ThemeMode::HighContrast:
-        return loc_str("High Contrast", "Alto contraste");
+        return tr("settings.core.high_contrast");
     case ui::ThemeMode::Light:
     default:
-        return loc_str("Light", "Claro");
+        return tr("settings.core.light");
     }
 }
 
@@ -68,7 +68,7 @@ class DisplayPage : public SettingsPage {
             on_refresh();
             if (ctx_ && ctx_->show_toast) {
                 ctx_->show_toast(
-                    loc_str("Display topology refreshed", "Monitores actualizados"), false,
+                    tr("settings.pers.display_topology_refreshed"), false,
                     nullptr);
             }
         };
@@ -98,7 +98,7 @@ class DisplayPage : public SettingsPage {
             if (ctx_ && ctx_->show_toast) {
                 ui::String msg = ui::String::format(
                     "%s %d%%",
-                    loc_str("Preferred scale saved:", "Escala preferida guardada:"), pct);
+                    tr("settings.pers.preferred_scale_saved"), pct);
                 ctx_->show_toast(msg.c_str(), false, nullptr);
             }
         };
@@ -170,13 +170,12 @@ class DisplayPage : public SettingsPage {
         if (bright_card_) {
             if (backlight_.available) {
                 ui::String sub = ui::String::format("%s: /sys/class/backlight/%s",
-                                                    loc_str("Hardware backlight", "Brillo hardware"),
+                                                    tr("settings.pers.hardware_backlight"),
                                                     backlight_.device_name.c_str());
                 bright_card_->set_subtitle(sub.c_str());
             } else {
                 bright_card_->set_subtitle(
-                    loc_str("Persisted to display.conf (no sysfs backlight on VM/host)",
-                            "Guardado en display.conf (sin backlight sysfs en VM/host)"));
+                    tr("settings.pers.persisted_to_display_conf_no_sysfs_b"));
             }
         }
         suppress_ = false;
@@ -259,14 +258,12 @@ class DisplayPage : public SettingsPage {
 
     void refresh_locale() override {
         if (!sec_outputs_) return;
-        sec_outputs_->set_title(loc_str("Displays & Topology", "Pantallas y topología"));
-        if (detect_btn_) detect_btn_->set_label(loc_str("Detect", "Detectar"));
-        scale_card_->set_title(loc_str("Preferred Scale", "Escala preferida"));
-        scale_card_->set_subtitle(loc_str(
-            "Saved in display.conf for compositor output scaling",
-            "Guardado en display.conf para escalado del compositor"));
-        sec_bright_->set_title(loc_str("Brightness", "Brillo"));
-        bright_card_->set_title(loc_str("Screen Brightness", "Brillo de pantalla"));
+        sec_outputs_->set_title(tr("settings.pers.displays_topology"));
+        if (detect_btn_) detect_btn_->set_label(tr("settings.pers.detect"));
+        scale_card_->set_title(tr("settings.pers.preferred_scale"));
+        scale_card_->set_subtitle(tr("settings.pers.saved_in_display_conf_for_compositor"));
+        sec_bright_->set_title(tr("settings.pers.brightness"));
+        bright_card_->set_title(tr("settings.pers.screen_brightness"));
         on_refresh();
     }
 
@@ -278,13 +275,16 @@ class DisplayPage : public SettingsPage {
         }
         const MonitorInfo &m = monitors_[static_cast<size_t>(selected_mon_)];
         int32_t hz = (m.refresh_mhz + 500) / 1000;
+        ui::String prim_tag =
+            m.primary ? ui::String::format(" (%s)", tr("settings.display.primary"))
+                      : ui::String("");
         ui::String title = ui::String::format(
             "%s · %dx%d @ %d Hz%s", m.name.c_str(),
             m.mode_w > 0 ? m.mode_w : m.logical_w, m.mode_h > 0 ? m.mode_h : m.logical_h, hz,
-            m.primary ? loc_str(" (Primary)", " (Principal)") : "");
+            prim_tag.c_str());
         ui::String sub = ui::String::format(
             "%s %s · %s: (%d,%d) %dx%d · %dx", m.make.c_str(), m.model.c_str(),
-            loc_str("Logical", "Lógico"), m.logical_x, m.logical_y, m.logical_w, m.logical_h,
+            tr("settings.pers.logical"), m.logical_x, m.logical_y, m.logical_w, m.logical_h,
             m.scale);
         if (m.phys_w_mm > 0 && m.phys_h_mm > 0) {
             sub.append(ui::String::format(" · %dx%d mm", m.phys_w_mm, m.phys_h_mm).c_str());
@@ -400,7 +400,7 @@ class PersonalizationPage : public SettingsPage {
             sync_preview();
             if (ctx_ && ctx_->show_toast) {
                 ui::String msg = ui::String::format("%s: %s",
-                                                    loc_str("Wallpaper", "Fondo"),
+                                                    tr("settings.pers.wallpaper"),
                                                     e.name.c_str());
                 ctx_->show_toast(msg.c_str(), false, nullptr);
             }
@@ -422,12 +422,47 @@ class PersonalizationPage : public SettingsPage {
             };
             if (idx < 0 || idx >= 5) return;
             state_.wallpaper_mode = MODES[idx];
+            if (solid_row_) {
+                solid_row_->set_visible(state_.wallpaper_mode == WallpaperMode::Solid);
+                solid_row_->invalidate_layout();
+            }
             persist_wallpaper();
             sync_preview();
         };
         mode_row->add_child(wp_mode_lbl_);
         mode_row->add_child(wp_mode_combo_);
         wp_exp_->body()->add_child(mode_row);
+
+        solid_row_ = new ui::Row();
+        solid_row_->set_main_align(ui::MainAlign::SpaceBetween);
+        solid_row_->set_cross_align(ui::Align::Center);
+        solid_row_->set_gap(8);
+        solid_color_lbl_ = new ui::Label("", ui::TextStyle::Body);
+        auto *solid_ctrls = new ui::Row();
+        solid_ctrls->set_gap(6);
+        solid_ctrls->set_cross_align(ui::Align::Center);
+        static constexpr const char *SOLID_HEXES[] = {
+            "#1c4876", "#121826", "#164234", "#3c214b", "#262626",
+        };
+        for (size_t i = 0; i < sizeof(SOLID_HEXES) / sizeof(SOLID_HEXES[0]); i++) {
+            const char *hx = SOLID_HEXES[i];
+            auto *sb = new ui::Button(hx, ui::ButtonVariant::Subtle);
+            sb->on_click = [this, hx]() { apply_solid_color_hex(hx); };
+            solid_ctrls->add_child(sb);
+        }
+        solid_hex_box_ = new ui::TextBox("#1c4876", false);
+        solid_hex_box_->set_fixed_width(104);
+        solid_hex_box_->on_submit = [this](const ui::String &t) { apply_solid_color_hex(t.c_str()); };
+        solid_apply_btn_ = new ui::Button("", ui::ButtonVariant::Accent);
+        solid_apply_btn_->on_click = [this]() {
+            if (solid_hex_box_) apply_solid_color_hex(solid_hex_box_->text().c_str());
+        };
+        solid_ctrls->add_child(solid_hex_box_);
+        solid_ctrls->add_child(solid_apply_btn_);
+        solid_row_->add_child(solid_color_lbl_);
+        solid_row_->add_child(solid_ctrls);
+        solid_row_->set_visible(false);
+        wp_exp_->body()->add_child(solid_row_);
         col->add_child(wp_exp_);
 
         refresh_locale();
@@ -464,6 +499,12 @@ class PersonalizationPage : public SettingsPage {
         }
         if (wp_mode_combo_) {
             wp_mode_combo_->set_selected_index(static_cast<int32_t>(state_.wallpaper_mode));
+        }
+        if (solid_hex_box_) {
+            solid_hex_box_->set_text(ConfigStore::format_hex_color(state_.solid_color).c_str());
+        }
+        if (solid_row_) {
+            solid_row_->set_visible(state_.wallpaper_mode == WallpaperMode::Solid);
         }
         if (wp_exp_) {
             wp_exp_->set_summary_pill(wallpaper_mode_label(state_.wallpaper_mode), PillTone::Neutral);
@@ -542,29 +583,28 @@ class PersonalizationPage : public SettingsPage {
 
     void refresh_locale() override {
         if (!sec_theme_) return;
-        sec_theme_->set_title(loc_str("Theme & Colors", "Tema y colores"));
-        theme_card_->set_title(loc_str("Theme Mode", "Modo de tema"));
-        theme_card_->set_subtitle(loc_str("Choose Light, Dark, or WCAG AAA High Contrast",
-                                          "Elegí Claro, Oscuro o Alto contraste WCAG AAA"));
-        accent_exp_->set_title(loc_str("Accent Color", "Color de acento"));
+        sec_theme_->set_title(tr("settings.pers.theme_colors"));
+        theme_card_->set_title(tr("settings.pers.theme_mode"));
+        theme_card_->set_subtitle(tr("settings.pers.choose_light_dark_or_wcag_aaa_high_c"));
+        accent_exp_->set_title(tr("settings.pers.accent_color"));
         accent_exp_->set_subtitle(
-            loc_str("Curated Fluent swatches, custom #RRGGBB, and WCAG readout",
-                    "Paleta Fluent, #RRGGBB personalizado y contraste WCAG"));
-        if (hex_apply_btn_) hex_apply_btn_->set_label(loc_str("Apply", "Aplicar"));
+            tr("settings.pers.curated_fluent_swatches_custom_rrggb"));
+        if (hex_apply_btn_) hex_apply_btn_->set_label(tr("settings.core.apply"));
         if (swatches_) swatches_->refresh_labels();
 
-        sec_wp_->set_title(loc_str("Background & Wallpaper", "Fondo de pantalla"));
-        wp_exp_->set_title(loc_str("Desktop Wallpaper", "Fondo del escritorio"));
+        sec_wp_->set_title(tr("settings.pers.background_wallpaper"));
+        wp_exp_->set_title(tr("settings.pers.desktop_wallpaper"));
         wp_exp_->set_subtitle(
-            loc_str("Pick a wallpaper from /usr/share/wallpapers and choose fit mode",
-                    "Elegí un fondo de /usr/share/wallpapers y modo de ajuste"));
-        if (wp_mode_lbl_) wp_mode_lbl_->set_text(loc_str("Fit mode", "Modo de ajuste"));
+            tr("settings.pers.pick_a_wallpaper_from_usr_share_wall"));
+        if (wp_mode_lbl_) wp_mode_lbl_->set_text(tr("settings.pers.fit_mode"));
+        if (solid_color_lbl_) solid_color_lbl_->set_text(tr("settings.pers.solid_color"));
+        if (solid_apply_btn_) solid_apply_btn_->set_label(tr("settings.core.apply"));
 
         suppress_ = true;
         theme_combo_->clear_items();
-        theme_combo_->add_item(loc_str("Light", "Claro"));
-        theme_combo_->add_item(loc_str("Dark", "Oscuro"));
-        theme_combo_->add_item(loc_str("High Contrast", "Alto contraste"));
+        theme_combo_->add_item(tr("settings.core.light"));
+        theme_combo_->add_item(tr("settings.core.dark"));
+        theme_combo_->add_item(tr("settings.core.high_contrast"));
 
         wp_mode_combo_->clear_items();
         wp_mode_combo_->add_item(wallpaper_mode_label(WallpaperMode::Fill));
@@ -614,7 +654,7 @@ class PersonalizationPage : public SettingsPage {
         }
         if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
         if (ctx_ && ctx_->show_toast) {
-            ui::String msg = ui::String::format("%s: %s", loc_str("Theme set to", "Tema aplicado"),
+            ui::String msg = ui::String::format("%s: %s", tr("settings.pers.theme_set_to"),
                                                 theme_mode_label(next));
             ctx_->show_toast(msg.c_str(), false, [this, prev]() {
                 if (prev == ui::ThemeMode::HighContrast) {
@@ -649,8 +689,7 @@ class PersonalizationPage : public SettingsPage {
         if (ctx_ && ctx_->show_toast) {
             ui::String hex = ConfigStore::format_hex_color(next);
             ui::String msg = ui::String::format("%s %s",
-                                                loc_str("Accent color updated to",
-                                                        "Color de acento cambiado a"),
+                                                tr("settings.pers.accent_color_updated_to"),
                                                 hex.c_str());
             ctx_->show_toast(msg.c_str(), false, [this, prev]() {
                 ui::set_accent_color(prev);
@@ -670,12 +709,38 @@ class PersonalizationPage : public SettingsPage {
         if (!ConfigStore::parse_hex_color(hex_box_->text().c_str(), &c)) {
             if (ctx_ && ctx_->show_toast) {
                 ctx_->show_toast(
-                    loc_str("Invalid hex color (use #RRGGBB)", "Color inválido (usá #RRGGBB)"),
+                    tr("settings.pers.invalid_hex_color_use_rrggbb"),
                     true, nullptr);
             }
             return;
         }
         apply_accent(c);
+    }
+
+    void apply_solid_color_hex(const char *raw) {
+        gfx::Color c;
+        if (!ConfigStore::parse_hex_color(raw, &c)) {
+            if (ctx_ && ctx_->show_toast) {
+                ctx_->show_toast(
+                    tr("settings.pers.invalid_hex_color_use_rrggbb"),
+                    true, nullptr);
+            }
+            return;
+        }
+        state_.solid_color = c;
+        state_.wallpaper_mode = WallpaperMode::Solid;
+        if (solid_hex_box_) {
+            solid_hex_box_->set_text(ConfigStore::format_hex_color(c).c_str());
+        }
+        persist_wallpaper();
+        sync_preview();
+        if (ctx_ && ctx_->show_toast) {
+            ui::String hex = ConfigStore::format_hex_color(c);
+            ui::String msg = ui::String::format("%s %s",
+                                                tr("settings.pers.solid_wallpaper_color_set_to"),
+                                                hex.c_str());
+            ctx_->show_toast(msg.c_str(), false, nullptr);
+        }
     }
 
     PageContext *ctx_ = nullptr;
@@ -696,6 +761,10 @@ class PersonalizationPage : public SettingsPage {
     WallpaperGallery *wp_gallery_ = nullptr;
     ui::Label *wp_mode_lbl_ = nullptr;
     ui::ComboBox *wp_mode_combo_ = nullptr;
+    ui::Row *solid_row_ = nullptr;
+    ui::Label *solid_color_lbl_ = nullptr;
+    ui::TextBox *solid_hex_box_ = nullptr;
+    ui::Button *solid_apply_btn_ = nullptr;
 };
 
 } // namespace

@@ -36,6 +36,7 @@ class NavSidebar : public ui::Widget {
 
     void set_sandboxed(bool sandboxed);
     bool is_sandboxed() const { return sandboxed_; }
+    int32_t scroll_offset() const { return scroll_y_; }
 
     void refresh_locale();
 
@@ -54,6 +55,7 @@ class NavSidebar : public ui::Widget {
   private:
     void layout_rects();
     void clamp_scroll();
+    void ensure_active_visible();
     int32_t active_index() const;
     int32_t item_at_point(int32_t x, int32_t y) const;
 
@@ -90,6 +92,8 @@ class HeaderBar : public ui::Widget {
     void arrange(gfx::Rect bounds) override;
     void paint(ui::PaintContext &ctx) override;
     bool on_pointer(const ui::PointerEvent &ev) override;
+    bool on_key(const ui::KeyEvent &ev) override;
+    void on_focus_changed(bool focused) override;
     void on_hover_changed(bool hovered) override;
 
     ui::Callback<void()> on_back;
@@ -101,6 +105,10 @@ class HeaderBar : public ui::Widget {
 
   private:
     void layout_rects();
+    bool slot_enabled(int32_t slot) const;
+    void move_focus_slot(int32_t delta);
+    void activate_focused_slot();
+    gfx::Rect slot_rect(int32_t slot) const;
 
     bool can_back_;
     bool can_forward_;
@@ -119,12 +127,14 @@ class HeaderBar : public ui::Widget {
     bool hover_crumb_;
     bool hover_theme_;
     bool hover_refresh_;
+    int32_t focus_slot_;
 };
 
 /* Modal Acrylic Ctrl+K universal search palette with live values and instant jump-to-setting. */
 class SearchPalette : public ui::Widget {
   public:
     static constexpr size_t MAX_VISIBLE_RESULTS = 7;
+    static constexpr size_t MAX_QUERY_RESULTS = 32;
 
     SearchPalette();
     ~SearchPalette() override;
@@ -153,6 +163,7 @@ class SearchPalette : public ui::Widget {
   private:
     void run_query(const char *text);
     void move_selection(int32_t delta);
+    void ensure_selection_visible();
     void commit_selected();
     void layout_panel();
     int32_t row_at_point(int32_t x, int32_t y) const;
@@ -166,8 +177,11 @@ class SearchPalette : public ui::Widget {
     ui::Vec<SearchHit> hits_;
     int32_t selected_idx_;
     int32_t hovered_idx_;
+    int32_t scroll_offset_;
+    bool hover_esc_;
 
     gfx::Rect panel_rect_;
+    gfx::Rect esc_rect_;
     gfx::Rect list_rect_;
     ui::Vec<gfx::Rect> row_rects_;
 };

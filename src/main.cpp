@@ -205,7 +205,7 @@ int main(int argc, char **argv) {
     }
 
     ui::WindowOptions wopts;
-    wopts.title = settings::loc_str("Brisa Settings", "Configuración de Brisa");
+    wopts.title = settings::tr("settings.common.app_title");
     wopts.app_id = "org.brisa.settings";
     wopts.width = opts.width;
     wopts.height = opts.height;

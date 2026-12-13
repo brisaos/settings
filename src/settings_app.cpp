@@ -165,7 +165,7 @@ void SettingsApp::init(ui::EventLoop *loop, const char *initial_page) {
     };
     header_->on_refresh = [this]() {
         refresh_current_page();
-        show_toast(loc_str("Refreshed live status", "Estado actualizado"), false, nullptr);
+        show_toast(tr("settings.common.refreshed_live_status"), false, nullptr);
     };
     header_->on_toggle_theme = [this]() {
         ui::ThemeMode cur = ui::active_theme_mode();
@@ -272,6 +272,13 @@ void SettingsApp::start_highlight_pulse(SettingsPage *page, const char *setting_
     if (!target) {
         return;
     }
+    target->ensure_child_visible(target->bounds());
+    for (ui::Widget *anc = target->parent(); anc; anc = anc->parent()) {
+        anc->ensure_child_visible(target->bounds());
+    }
+    if (host_.root() && !host_.root()->bounds().empty()) {
+        host_.layout(host_.root()->bounds().w, host_.root()->bounds().h);
+    }
     if (scroll_ && !target->bounds().empty()) {
         scroll_->scroll_into_view(target->bounds());
     }
@@ -328,7 +335,6 @@ void SettingsApp::sync_sidebar() {
     if (!sidebar_) {
         return;
     }
-    bool es = is_spanish_locale();
     ui::Vec<NavItem> items;
     for (size_t i = 0; i < registry_.count(); i++) {
         SettingsPage *p = registry_.at(i);
@@ -336,7 +342,7 @@ void SettingsApp::sync_sidebar() {
         NavItem it;
         it.id = m.id;
         it.icon = m.icon ? m.icon : "settings";
-        it.label = es ? (m.title_es && m.title_es[0] ? m.title_es : m.title_en) : m.title_en;
+        it.label = page_title(m);
         it.dot = p->status_dot();
         items.push_back(ui::move(it));
     }
@@ -352,13 +358,13 @@ void SettingsApp::sync_header() {
     header_->set_nav_enabled(registry_.can_go_back(), registry_.can_go_forward());
     if (active_page_) {
         PageMeta m = active_page_->meta();
-        const char *title = loc_str(m.title_en, m.title_es);
-        const char *sub = loc_str(m.subtitle_en, m.subtitle_es);
+        const char *title = page_title(m);
+        const char *sub = page_subtitle(m);
         ui::String subpage = active_page_->subpage_title();
         header_->set_breadcrumbs(title, subpage.empty() ? nullptr : subpage.c_str());
         header_->set_subtitle(sub);
     } else {
-        header_->set_breadcrumbs(loc_str("Settings", "Configuración"));
+        header_->set_breadcrumbs(tr("settings.common.settings"));
         header_->set_subtitle("");
     }
 }
@@ -489,7 +495,7 @@ bool SettingsApp::handle_global_key(const ui::KeyEvent &ev) {
     }
     if ((ctrl && ev.keycode == KEY_R) || ev.keycode == KEY_F5) {
         refresh_current_page();
-        show_toast(loc_str("Refreshed live status", "Estado actualizado"), false, nullptr);
+        show_toast(tr("settings.common.refreshed_live_status"), false, nullptr);
         return true;
     }
     if (ctrl && ev.keycode >= KEY_1 && ev.keycode <= KEY_9) {
@@ -498,6 +504,9 @@ bool SettingsApp::handle_global_key(const ui::KeyEvent &ev) {
             navigate_to(registry_.at(idx)->meta().id);
             return true;
         }
+    }
+    if (ctrl && ev.keycode == KEY_Z && toast_ && toast_->has_undo() && !host_.has_modal_overlay()) {
+        return toast_->trigger_undo();
     }
     if (ev.keycode == KEY_ESC) {
         if (toast_ && toast_->is_shown()) {
@@ -525,8 +534,9 @@ void SettingsApp::notify_theme_changed() {
 
 void SettingsApp::notify_locale_changed() {
     if (page_ctx_.window) {
-        page_ctx_.window->set_title(loc_str("Brisa Settings", "Configuración de Brisa"));
+        page_ctx_.window->set_title(tr("settings.common.app_title"));
     }
+    registry_.rebuild_search_index(search_index_, &config_);
     for (size_t i = 0; i < registry_.count(); i++) {
         if (page_views_[i]) {
             registry_.at(i)->refresh_locale();
