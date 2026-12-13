@@ -23,20 +23,20 @@ jobs:
           path: brisa-apps/settings
 
       - name: Checkout brisaos (OS SDK & libui)
-        if: ${{ secrets.BRISA_OS_TOKEN != '' }}
-        uses: actions/checkout@v7
-        with:
-          repository: brisaos/brisaos
-          token: ${{ secrets.BRISA_OS_TOKEN }}
-          path: os
-
-      - name: Notice if BRISA_OS_TOKEN is not configured
-        if: ${{ secrets.BRISA_OS_TOKEN == '' }}
+        id: sdk
+        env:
+          BRISA_OS_TOKEN: ${{ secrets.BRISA_OS_TOKEN }}
         run: |
-          echo "BRISA_OS_TOKEN secret is not set; skipping private brisaos SDK checkout."
+          if [ -z "$BRISA_OS_TOKEN" ]; then
+            echo "BRISA_OS_TOKEN secret is not set; skipping private brisaos SDK checkout."
+            echo "has_os=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git clone --depth 1 "https://x-access-token:${BRISA_OS_TOKEN}@github.com/brisaos/brisaos.git" os
+          echo "has_os=true" >> "$GITHUB_OUTPUT"
 
       - name: Install build dependencies
-        if: hashFiles('os/Makefile') != ''
+        if: steps.sdk.outputs.has_os == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -44,7 +44,7 @@ jobs:
             meson ninja-build pkg-config python3-mako
 
       - name: Restore BrisaOS dependency cache
-        if: hashFiles('os/Makefile') != ''
+        if: steps.sdk.outputs.has_os == 'true'
         uses: actions/cache@v6
         with:
           path: |
@@ -54,9 +54,9 @@ jobs:
           key: settings-deps-v1-${{ hashFiles('os/scripts/build-text-deps.sh', 'os/scripts/build-image-libs.sh', 'os/scripts/build-wayland.sh') }}
 
       - name: Build BrisaOS libui & Settings binary
-        if: hashFiles('os/Makefile') != ''
+        if: steps.sdk.outputs.has_os == 'true'
         run: make -C os build-app APP=settings
 
       - name: Static analysis (-fanalyzer) & unit tests
-        if: hashFiles('os/Makefile') != ''
+        if: steps.sdk.outputs.has_os == 'true'
         run: make -C brisa-apps/settings BRISA_OS_DIR="$PWD/os" check all unit-test
