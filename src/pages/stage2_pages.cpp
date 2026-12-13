@@ -272,7 +272,10 @@ class SystemPage : public SettingsPage {
             it.category_en = "System";
             it.category_es = "Sistema";
             it.keywords = "about specs kernel hostname rename cpu uname version acerca equipo nombre";
-            it.value_provider = []() { return collect_sys_info().hostname; };
+            it.value_provider = [this]() {
+                const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+                return collect_sys_info(cfg).hostname;
+            };
             index.add(ui::move(it));
         }
         {
@@ -802,6 +805,9 @@ class LockScreenPage : public SettingsPage {
     void on_enter() override { on_refresh(); }
 
     void on_leave() override {
+        if (cur_pw_input_) cur_pw_input_->set_text("");
+        if (new_pw_input_) new_pw_input_->set_text("");
+        if (conf_pw_input_) conf_pw_input_->set_text("");
         if (lock_dialog_ && lock_dialog_->is_open()) {
             lock_dialog_->close(ui::DialogResult::Cancel);
         }
@@ -854,9 +860,10 @@ class LockScreenPage : public SettingsPage {
         it.category_en = "Lock Screen";
         it.category_es = "Pantalla de bloqueo";
         it.keywords = "lock screen password user account auth brisa-auth win+l bloqueo contrasena perfil";
-        it.value_provider = []() {
-            return load_auth_profile().password_required ? loc_str("Protected", "Protegido")
-                                                         : loc_str("No password", "Sin clave");
+        it.value_provider = [this]() {
+            const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+            return load_auth_profile(cfg).password_required ? loc_str("Protected", "Protegido")
+                                                            : loc_str("No password", "Sin clave");
         };
         index.add(ui::move(it));
     }
@@ -930,10 +937,19 @@ class LockScreenPage : public SettingsPage {
         clear_pw_cb_->set_visible(cur.password_required);
 
         lock_dialog_->on_result = [this](ui::DialogResult res) {
-            if (res != ui::DialogResult::Primary) return;
+            auto clear_inputs = [this]() {
+                if (cur_pw_input_) cur_pw_input_->set_text("");
+                if (new_pw_input_) new_pw_input_->set_text("");
+                if (conf_pw_input_) conf_pw_input_->set_text("");
+            };
+            if (res != ui::DialogResult::Primary) {
+                clear_inputs();
+                return;
+            }
             AuthProfile check = load_auth_profile(ctx_ ? ctx_->config : nullptr);
             if (check.password_required &&
                 !verify_lock_password(check, cur_pw_input_->text().c_str())) {
+                clear_inputs();
                 if (ctx_ && ctx_->show_toast) {
                     ctx_->show_toast(loc_str("Current password is incorrect",
                                              "La contraseña actual es incorrecta"),
@@ -944,6 +960,7 @@ class LockScreenPage : public SettingsPage {
             bool remove_pw = clear_pw_cb_->checked();
             ui::String np = new_pw_input_->text();
             ui::String cp = conf_pw_input_->text();
+            clear_inputs();
             if (!remove_pw && np != cp) {
                 if (ctx_ && ctx_->show_toast) {
                     ctx_->show_toast(loc_str("New passwords do not match",

@@ -5,9 +5,12 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/rtc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -198,8 +201,21 @@ bool copy_file_atomic(const char *src_path, const char *dst_path, ui::String *er
         }
         return false;
     }
-    ui::String tmp = ui::String::format("%s.tmp.%d", dst_path, static_cast<int>(getpid()));
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    ui::String tmp;
+    int fd = -1;
+    for (int attempt = 0; attempt < 16; attempt++) {
+        uint64_t nonce = 0;
+        if (getrandom(&nonce, sizeof(nonce), 0) != static_cast<ssize_t>(sizeof(nonce))) {
+            nonce = static_cast<uint64_t>(time(nullptr)) ^ static_cast<uint64_t>(getpid()) ^
+                    static_cast<uint64_t>(attempt);
+        }
+        tmp = ui::String::format("%s.tmp.%d.%08llx", dst_path, static_cast<int>(getpid()),
+                                 static_cast<unsigned long long>(nonce));
+        fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd >= 0 || errno != EEXIST) {
+            break;
+        }
+    }
     if (fd < 0) {
         fclose(src);
         if (err_out) {
@@ -229,6 +245,7 @@ bool copy_file_atomic(const char *src_path, const char *dst_path, ui::String *er
             break;
         }
     }
+    fsync(fd);
     close(fd);
     fclose(src);
     if (!ok || rename(tmp.c_str(), dst_path) != 0) {
@@ -467,6 +484,26 @@ bool apply_manual_datetime(int32_t year, int32_t month, int32_t day, int32_t hou
             *err_out = ui::String::format("clock_settime failed: %s", strerror(errno));
         }
         return false;
+    }
+
+    /* Best-effort sync to hardware RTC in UTC so time persists across reboots (see init/rtc.c). */
+    struct tm utc;
+    if (gmtime_r(&epoch, &utc)) {
+        int rtc_fd = open("/dev/rtc0", O_WRONLY | O_CLOEXEC);
+        if (rtc_fd < 0) {
+            rtc_fd = open("/dev/rtc", O_WRONLY | O_CLOEXEC);
+        }
+        if (rtc_fd >= 0) {
+            struct rtc_time rt{};
+            rt.tm_sec = utc.tm_sec;
+            rt.tm_min = utc.tm_min;
+            rt.tm_hour = utc.tm_hour;
+            rt.tm_mday = utc.tm_mday;
+            rt.tm_mon = utc.tm_mon;
+            rt.tm_year = utc.tm_year;
+            ioctl(rtc_fd, RTC_SET_TIME, &rt);
+            close(rtc_fd);
+        }
     }
     return true;
 }

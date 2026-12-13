@@ -44,6 +44,24 @@ void split_csv_list(const char *val, ui::Vec<ui::String> &out) {
     }
 }
 
+bool is_valid_app_id(const char *id) {
+    if (!id || !id[0]) return false;
+    unsigned char first = static_cast<unsigned char>(id[0]);
+    if (!isalnum(first)) return false;
+    size_t len = 0;
+    for (; id[len]; len++) {
+        if (len >= 64) return false;
+        unsigned char c = static_cast<unsigned char>(id[len]);
+        if (!(isalnum(c) || c == '.' || c == '_' || c == '-')) {
+            return false;
+        }
+        if (c == '.' && id[len + 1] == '.') {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool parse_app_file(const char *path, AppEntryInfo *out) {
     FILE *f = fopen(path, "r");
     if (!f) return false;
@@ -80,7 +98,7 @@ bool parse_app_file(const char *path, AppEntryInfo *out) {
     fclose(f);
     if (out->name.empty()) out->name = out->id;
     if (out->app_id.empty()) out->app_id = out->id;
-    return !out->id.empty() && !out->exec_cmd.empty();
+    return is_valid_app_id(out->id.c_str()) && !out->exec_cmd.empty();
 }
 
 ui::String resolve_user_apps_dir(const ConfigStore *cfg, const AppsNotifyPaths &paths) {
@@ -90,7 +108,7 @@ ui::String resolve_user_apps_dir(const ConfigStore *cfg, const AppsNotifyPaths &
     }
     const char *home = getenv("HOME");
     if (home && home[0]) return ui::String::format("%s/.local/share/apps", home);
-    return ui::String("/tmp/brisa-user-apps");
+    return ui::String::format("/tmp/brisa-user-apps-%u", static_cast<unsigned>(getuid()));
 }
 
 ui::String resolve_pins_path(const ConfigStore *cfg, const AppsNotifyPaths &paths) {
@@ -100,14 +118,26 @@ ui::String resolve_pins_path(const ConfigStore *cfg, const AppsNotifyPaths &path
     }
     const char *rt = getenv("XDG_RUNTIME_DIR");
     if (rt && rt[0]) return ui::String::format("%s/desktop-pins.conf", rt);
-    return ui::String("/tmp/brisa-pins.conf");
+    return ui::String::format("/tmp/brisa-pins-%u.conf", static_cast<unsigned>(getuid()));
+}
+
+ui::String resolve_persistent_pins_path(const ConfigStore *cfg, const AppsNotifyPaths &paths) {
+    if (paths.pins_path && paths.pins_path[0]) return ui::String();
+    if (cfg && cfg->is_sandboxed()) {
+        return ui::String::format("%s/config/pins.conf", cfg->sandbox_dir().c_str());
+    }
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/') {
+        return ui::String::format("%s/.config/brisa/pins.conf", home);
+    }
+    return ui::String();
 }
 
 ui::String resolve_notify_sock(const AppsNotifyPaths &paths) {
     if (paths.notify_sock && paths.notify_sock[0]) return ui::String(paths.notify_sock);
     const char *rt = getenv("XDG_RUNTIME_DIR");
     if (rt && rt[0]) return ui::String::format("%s/notify.sock", rt);
-    return ui::String("/tmp/brisa-notify.sock");
+    return ui::String::format("/tmp/brisa-notify-%u.sock", static_cast<unsigned>(getuid()));
 }
 
 void load_apps_dir(const char *dir_path, ui::Vec<AppEntryInfo> &apps) {
@@ -214,7 +244,12 @@ ui::Vec<AppEntryInfo> collect_registered_apps(const ConfigStore *cfg, const Apps
 
     ui::Vec<ui::String> pins;
     ui::String pins_p = resolve_pins_path(cfg, paths);
-    if (read_pins_file(pins_p.c_str(), pins)) {
+    ui::String persist_p = resolve_persistent_pins_path(cfg, paths);
+    bool have_pins = read_pins_file(pins_p.c_str(), pins);
+    if (!have_pins && !persist_p.empty()) {
+        have_pins = read_pins_file(persist_p.c_str(), pins);
+    }
+    if (have_pins) {
         for (size_t i = 0; i < apps.size(); i++) {
             apps[i].pinned = false;
             for (size_t j = 0; j < pins.size(); j++) {
@@ -222,6 +257,15 @@ ui::Vec<AppEntryInfo> collect_registered_apps(const ConfigStore *cfg, const Apps
                     apps[i].pinned = true;
                     break;
                 }
+            }
+        }
+    }
+
+    if (cfg) {
+        for (size_t i = 0; i < apps.size(); i++) {
+            ui::String dk = ui::String::format("desktop.icon.%s", apps[i].id.c_str());
+            if (!cfg->get_string(dk.c_str(), "").empty()) {
+                apps[i].desktop_icon = cfg->get_bool(dk.c_str(), apps[i].desktop_icon);
             }
         }
     }
@@ -240,9 +284,10 @@ ui::Vec<AppEntryInfo> collect_registered_apps(const ConfigStore *cfg, const Apps
 
 bool set_app_taskbar_pinned(const char *app_id, bool pinned, ConfigStore *cfg,
                             const AppsNotifyPaths &paths) {
-    if (!app_id || !app_id[0]) return false;
+    if (!is_valid_app_id(app_id)) return false;
     ui::Vec<AppEntryInfo> apps = collect_registered_apps(cfg, paths);
     ui::String pins_p = resolve_pins_path(cfg, paths);
+    ui::String persist_p = resolve_persistent_pins_path(cfg, paths);
     ui::String body("# BrisaOS taskbar pinned apps\n");
     for (size_t i = 0; i < apps.size(); i++) {
         bool is_p = (apps[i].id == app_id) ? pinned : apps[i].pinned;
@@ -251,12 +296,16 @@ bool set_app_taskbar_pinned(const char *app_id, bool pinned, ConfigStore *cfg,
             body.push_back('\n');
         }
     }
-    return ConfigStore::write_file_atomic(pins_p.c_str(), body.c_str(), body.size());
+    bool ok = ConfigStore::write_file_atomic(pins_p.c_str(), body.c_str(), body.size());
+    if (!persist_p.empty()) {
+        ok = ConfigStore::write_file_atomic(persist_p.c_str(), body.c_str(), body.size()) && ok;
+    }
+    return ok;
 }
 
 bool set_app_desktop_icon(const char *app_id, bool enabled, ConfigStore *cfg,
                           const AppsNotifyPaths &paths) {
-    if (!app_id || !app_id[0]) return false;
+    if (!cfg || !is_valid_app_id(app_id)) return false;
     ui::Vec<AppEntryInfo> apps = collect_registered_apps(cfg, paths);
     const AppEntryInfo *target = nullptr;
     for (size_t i = 0; i < apps.size(); i++) {
@@ -267,33 +316,24 @@ bool set_app_desktop_icon(const char *app_id, bool enabled, ConfigStore *cfg,
     }
     if (!target) return false;
 
+    /* Clean up any legacy Brisa Settings .app clone so exec lines never shadow system apps. */
     ui::String udir = resolve_user_apps_dir(cfg, paths);
-    ui::String out_path = ui::String::format("%s/%s.app", udir.c_str(), target->id.c_str());
-    ui::String body = ui::String::format(
-        "# User app override (Brisa Settings)\n"
-        "id = %s\nname = %s\nname_es = %s\nicon = %s\nexec = %s\napp_id = %s\ncategory = %s\n"
-        "pinned = %s\ndesktop_icon = %s\n",
-        target->id.c_str(), target->name.c_str(), target->name_es.c_str(),
-        target->icon_name.c_str(), target->exec_cmd.c_str(), target->app_id.c_str(),
-        target->category.c_str(), target->pinned ? "true" : "false",
-        enabled ? "true" : "false");
-    if (!target->mime_types.empty()) {
-        body.append("mime_types = ");
-        for (size_t i = 0; i < target->mime_types.size(); i++) {
-            if (i > 0) body.append(",");
-            body.append(target->mime_types[i]);
+    ui::String legacy_path = ui::String::format("%s/%s.app", udir.c_str(), target->id.c_str());
+    FILE *lf = fopen(legacy_path.c_str(), "r");
+    if (lf) {
+        char hdr[64] = {};
+        if (fgets(hdr, sizeof(hdr), lf) &&
+            strncmp(hdr, "# User app override (Brisa Settings)", 36) == 0) {
+            fclose(lf);
+            unlink(legacy_path.c_str());
+        } else {
+            fclose(lf);
         }
-        body.push_back('\n');
     }
-    if (!target->extensions.empty()) {
-        body.append("extensions = ");
-        for (size_t i = 0; i < target->extensions.size(); i++) {
-            if (i > 0) body.append(",");
-            body.append(target->extensions[i]);
-        }
-        body.push_back('\n');
-    }
-    return ConfigStore::write_file_atomic(out_path.c_str(), body.c_str(), body.size());
+
+    ui::String key = ui::String::format("desktop.icon.%s", target->id.c_str());
+    cfg->set_bool(key.c_str(), enabled);
+    return cfg->save();
 }
 
 ui::Vec<FileAssocInfo> collect_file_associations(const ui::Vec<AppEntryInfo> &apps,
@@ -331,6 +371,9 @@ bool set_mime_default_app(const char *mime_or_ext, const char *app_id, ConfigSto
 NotifyStatus collect_notify_status(const ConfigStore *cfg, const AppsNotifyPaths &paths) {
     NotifyStatus st;
     st.dnd_enabled = cfg ? cfg->get_bool("notifications.dnd", false) : false;
+    if (cfg && cfg->is_sandboxed() && (!paths.notify_sock || !paths.notify_sock[0])) {
+        return st;
+    }
     ui::String sock = resolve_notify_sock(paths);
     ui::String resp;
     if (send_notify_sock_cmd(sock.c_str(), "COUNT\n", &resp)) {
@@ -347,26 +390,44 @@ NotifyStatus collect_notify_status(const ConfigStore *cfg, const AppsNotifyPaths
 bool set_dnd_enabled(bool enabled, ConfigStore *cfg) {
     if (!cfg) return false;
     cfg->set_bool("notifications.dnd", enabled);
-    bool ok = cfg->save();
-    if (!cfg->runtime_dir().empty()) {
-        ui::String body = ui::String::format("dnd=%d\n", enabled ? 1 : 0);
-        ui::String p = ui::String::format("%s/notify.conf", cfg->runtime_dir().c_str());
-        ConfigStore::write_file_atomic(p.c_str(), body.c_str(), body.size());
-    }
-    return ok;
+    return cfg->save();
 }
 
-bool send_test_notification(const char *summary, const char *body, const AppsNotifyPaths &paths,
-                            ui::String *out_resp) {
+bool send_test_notification(const char *summary, const char *body, const ConfigStore *cfg,
+                            const AppsNotifyPaths &paths, ui::String *out_resp) {
+    if (cfg && cfg->is_sandboxed() && (!paths.notify_sock || !paths.notify_sock[0])) {
+        if (out_resp) {
+            *out_resp = loc_str("Notification IPC disabled in sandbox mode",
+                                "IPC de notificaciones deshabilitado en sandbox");
+        }
+        return false;
+    }
     ui::String sock = resolve_notify_sock(paths);
-    const char *sum = (summary && summary[0]) ? summary : "Brisa Settings";
-    const char *bd = body ? body : "";
+    auto sanitize_wire = [](const char *s, const char *fallback) {
+        const char *src = (s && s[0]) ? s : fallback;
+        ui::String clean;
+        for (size_t i = 0; src && src[i] && i < 256; i++) {
+            unsigned char c = static_cast<unsigned char>(src[i]);
+            clean.push_back((c < 0x20 || c == '\t') ? ' ' : static_cast<char>(c));
+        }
+        return clean;
+    };
+    ui::String sum = sanitize_wire(summary, "Brisa Settings");
+    ui::String bd = sanitize_wire(body, "");
     ui::String cmd = ui::String::format("NOTIFY normal 4000 Brisa Settings\tbell\t%s\t%s\n",
-                                        sum, bd);
+                                        sum.c_str(), bd.c_str());
     return send_notify_sock_cmd(sock.c_str(), cmd.c_str(), out_resp);
 }
 
-bool clear_desktop_notifications(const AppsNotifyPaths &paths, ui::String *out_resp) {
+bool clear_desktop_notifications(const ConfigStore *cfg, const AppsNotifyPaths &paths,
+                                 ui::String *out_resp) {
+    if (cfg && cfg->is_sandboxed() && (!paths.notify_sock || !paths.notify_sock[0])) {
+        if (out_resp) {
+            *out_resp = loc_str("Notification IPC disabled in sandbox mode",
+                                "IPC de notificaciones deshabilitado en sandbox");
+        }
+        return false;
+    }
     ui::String sock = resolve_notify_sock(paths);
     return send_notify_sock_cmd(sock.c_str(), "CLEAR\n", out_resp);
 }

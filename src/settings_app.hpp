@@ -123,6 +123,7 @@ class SettingsApp {
 
     uint64_t toast_timer_id_;
     bool user_toggled_compact_;
+    bool animations_enabled_;
     bool initialized_;
 };
 

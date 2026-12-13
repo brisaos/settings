@@ -392,6 +392,7 @@ class HomePage : public SettingsPage {
         ui::set_theme(next);
         if (ctx_ && ctx_->config) {
             ctx_->config->set_string("appearance.theme", ConfigStore::theme_mode_name(next));
+            ctx_->config->set_string("appearance.last_base_theme", ConfigStore::theme_mode_name(next));
             ctx_->config->save();
         }
         if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
@@ -408,6 +409,10 @@ class HomePage : public SettingsPage {
                 }
                 if (ctx_ && ctx_->config) {
                     ctx_->config->set_string("appearance.theme", ConfigStore::theme_mode_name(prev));
+                    if (prev != ui::ThemeMode::HighContrast) {
+                        ctx_->config->set_string("appearance.last_base_theme",
+                                                 ConfigStore::theme_mode_name(prev));
+                    }
                     ctx_->config->save();
                 }
                 if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
@@ -685,8 +690,9 @@ class TimeLangPage : public SettingsPage {
             it.category_es = "Hora e idioma";
             it.keywords = "timezone zoneinfo localtime region city zona horaria";
             it.value_provider = [this]() {
-                TimeLocalePaths p = default_time_locale_paths(ctx_ ? ctx_->config : nullptr);
-                return detect_current_timezone(p, ctx_ ? ctx_->config : nullptr);
+                const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+                TimeLocalePaths p = default_time_locale_paths(cfg);
+                return detect_current_timezone(p, cfg);
             };
             index.add(ui::move(it));
         }
@@ -1042,8 +1048,12 @@ class AccessibilityPage : public SettingsPage {
             if (suppress_) return;
             ui::a11y().set_high_contrast(on);
             if (ctx_ && ctx_->config) {
-                ctx_->config->set_string("appearance.theme",
-                                         ConfigStore::theme_mode_name(ui::active_theme_mode()));
+                ui::ThemeMode cur = ui::active_theme_mode();
+                ctx_->config->set_string("appearance.theme", ConfigStore::theme_mode_name(cur));
+                if (cur != ui::ThemeMode::HighContrast) {
+                    ctx_->config->set_string("appearance.last_base_theme",
+                                             ConfigStore::theme_mode_name(cur));
+                }
                 ctx_->config->save();
             }
             if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();

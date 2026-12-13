@@ -53,9 +53,10 @@ int32_t PageRegistry::index_of(const char *id) const {
     return -1;
 }
 
-void PageRegistry::rebuild_search_index(SearchIndex &index) const {
+void PageRegistry::rebuild_search_index(SearchIndex &index, const ConfigStore *cfg) const {
     index.clear();
     for (size_t i = 0; i < pages_.size(); i++) {
+        pages_[i]->set_search_config(cfg);
         pages_[i]->register_search(index);
     }
 }

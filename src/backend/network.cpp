@@ -10,8 +10,10 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -274,6 +276,169 @@ bool run_tool_capture(const char *bin_path, const char *const argv[], ui::String
     return WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
+bool is_valid_hosts_token(const char *tok, size_t len) {
+    if (!tok || len == 0 || len > 253) return false;
+    size_t label_start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i == len || tok[i] == '.') {
+            size_t llen = i - label_start;
+            if (llen == 0 || llen > 63) return false;
+            if (tok[label_start] == '-' || tok[i - 1] == '-') return false;
+            label_start = i + 1;
+        } else {
+            unsigned char c = static_cast<unsigned char>(tok[i]);
+            if (!(isalnum(c) || c == '-')) return false;
+        }
+    }
+    return true;
+}
+
+bool normalize_hosts_names(const char *names, ui::String *out_clean, ui::String *out_err) {
+    if (!names || !names[0]) {
+        if (out_err) *out_err = loc_str("IP and hostname are required", "IP y nombre requeridos");
+        return false;
+    }
+    ui::String clean;
+    size_t i = 0;
+    while (names[i]) {
+        unsigned char c = static_cast<unsigned char>(names[i]);
+        if (c == ' ' || c == '\t') {
+            i++;
+            continue;
+        }
+        if (c == '\n' || c == '\r' || c == '#' || c < 0x20) {
+            if (out_err) {
+                *out_err = loc_str("Invalid characters in hostname",
+                                   "Caracteres inválidos en el nombre de host");
+            }
+            return false;
+        }
+        size_t start = i;
+        while (names[i] && names[i] != ' ' && names[i] != '\t') {
+            unsigned char tc = static_cast<unsigned char>(names[i]);
+            if (tc == '\n' || tc == '\r' || tc == '#' || tc < 0x20) {
+                if (out_err) {
+                    *out_err = loc_str("Invalid characters in hostname",
+                                       "Caracteres inválidos en el nombre de host");
+                }
+                return false;
+            }
+            i++;
+        }
+        size_t tlen = i - start;
+        if (!is_valid_hosts_token(names + start, tlen)) {
+            if (out_err) {
+                *out_err = loc_str("Invalid hostname format", "Formato de nombre de host inválido");
+            }
+            return false;
+        }
+        if (!clean.empty()) clean.push_back(' ');
+        clean.append(names + start, tlen);
+        if (clean.size() > 253) {
+            if (out_err) {
+                *out_err = loc_str("Hostname list too long", "Lista de nombres demasiado larga");
+            }
+            return false;
+        }
+    }
+    if (clean.empty()) {
+        if (out_err) *out_err = loc_str("IP and hostname are required", "IP y nombre requeridos");
+        return false;
+    }
+    if (out_clean) *out_clean = ui::move(clean);
+    return true;
+}
+
+bool is_valid_diag_target(const char *target, ui::String *err_out) {
+    if (!target || !target[0]) {
+        if (err_out) *err_out = loc_str("Enter a host or IP target", "Ingresá un host o IP");
+        return false;
+    }
+    for (size_t i = 0; target[i]; i++) {
+        unsigned char c = static_cast<unsigned char>(target[i]);
+        if (!(isalnum(c) || c == '.' || c == '-' || c == ':')) {
+            if (err_out) *err_out = loc_str("Invalid target characters", "Caracteres inválidos");
+            return false;
+        }
+    }
+    return true;
+}
+
+bool resolve_dns_getaddrinfo(const char *target, ui::String *out_text) {
+    struct addrinfo hints {};
+    hints.ai_family = AF_UNSPEC;
+    struct addrinfo *res = nullptr;
+    int rc = getaddrinfo(target, nullptr, &hints, &res);
+    if (rc != 0 || !res) {
+        if (out_text) *out_text = ui::String::format("DNS error: %s", gai_strerror(rc));
+        return false;
+    }
+    ui::String resolved;
+    for (struct addrinfo *it = res; it; it = it->ai_next) {
+        char buf[INET6_ADDRSTRLEN] = {};
+        if (it->ai_family == AF_INET) {
+            inet_ntop(AF_INET, &reinterpret_cast<struct sockaddr_in *>(it->ai_addr)->sin_addr, buf,
+                      sizeof(buf));
+        } else if (it->ai_family == AF_INET6) {
+            inet_ntop(AF_INET6, &reinterpret_cast<struct sockaddr_in6 *>(it->ai_addr)->sin6_addr,
+                      buf, sizeof(buf));
+        }
+        if (buf[0]) {
+            if (!resolved.empty()) resolved.append(", ");
+            resolved.append(buf);
+        }
+    }
+    freeaddrinfo(res);
+    if (out_text) {
+        *out_text = ui::String::format("%s -> %s", target, resolved.c_str());
+    }
+    return !resolved.empty();
+}
+
+void finish_async_diag(AsyncNetworkDiagTask *task, bool timed_out) {
+    if (!task) return;
+    if (task->loop) {
+        if (task->fd_watch != 0) {
+            task->loop->remove_fd(task->fd_watch);
+            task->fd_watch = 0;
+        }
+        if (task->timeout_id != 0) {
+            task->loop->cancel_timer(task->timeout_id);
+            task->timeout_id = 0;
+        }
+    }
+    if (task->pipe_fd >= 0) {
+        close(task->pipe_fd);
+        task->pipe_fd = -1;
+    }
+    bool ok = false;
+    if (task->pid > 0) {
+        if (timed_out) {
+            kill(task->pid, SIGKILL);
+        }
+        int st = 0;
+        while (waitpid(task->pid, &st, 0) < 0 && errno == EINTR) {
+        }
+        task->pid = -1;
+        if (!timed_out && WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+            ok = true;
+        }
+    }
+    ui::String out = ui::move(task->output);
+    task->output.clear();
+    if (timed_out && out.empty()) {
+        out = loc_str("Diagnostic timed out", "Tiempo agotado en el diagnóstico");
+    } else if (!ok && out.empty() && task->kind == DiagnosticKind::Ping) {
+        out = "Ping failed or unavailable";
+    }
+    ui::Callback<void(bool, const ui::String &)> cb = ui::move(task->on_done);
+    task->on_done = nullptr;
+    task->loop = nullptr;
+    if (cb) {
+        cb(ok, out);
+    }
+}
+
 } // namespace
 
 NetworkSnapshot collect_network_info(const ConfigStore *cfg, const NetworkPaths &paths,
@@ -330,6 +495,16 @@ NetworkSnapshot collect_network_info(const ConfigStore *cfg, const NetworkPaths 
 bool send_net_control(const char *cmd, const char *iface, const ConfigStore *cfg,
                       const NetworkPaths &paths, bool live_exec, ui::String *out_msg) {
     if (!cmd || !iface || !iface[0]) return false;
+    bool valid_cmd = (strcmp(cmd, "UP") == 0 || strcmp(cmd, "DOWN") == 0 ||
+                      strcmp(cmd, "RENEW") == 0 || strcmp(cmd, "DHCP") == 0);
+    if (!valid_cmd) return false;
+    size_t ilen = 0;
+    for (; iface[ilen]; ilen++) {
+        unsigned char c = static_cast<unsigned char>(iface[ilen]);
+        if (ilen >= 15 || !(isalnum(c) || c == '.' || c == '_' || c == '-' || c == ':')) {
+            return false;
+        }
+    }
     if (!live_exec || (cfg && cfg->is_sandboxed())) {
         if (out_msg) {
             *out_msg = loc_str("Interface control disabled in host sandbox mode",
@@ -362,6 +537,10 @@ bool add_hosts_entry(const char *ip, const char *names, ConfigStore *cfg,
         if (out_err) *out_err = loc_str("Invalid IP address", "Dirección IP inválida");
         return false;
     }
+    ui::String clean_names;
+    if (!normalize_hosts_names(names, &clean_names, out_err)) {
+        return false;
+    }
     ui::String target = cfg ? cfg->resolve_system_path(paths.hosts_path)
                             : ui::String(paths.hosts_path);
     ui::String body;
@@ -378,7 +557,7 @@ bool add_hosts_entry(const char *ip, const char *names, ConfigStore *cfg,
         fclose(f);
     }
     if (!body.empty() && body[body.size() - 1] != '\n') body.push_back('\n');
-    body.append(ui::String::format("%s %s\n", ip, names).c_str());
+    body.append(ui::String::format("%s %s\n", ip, clean_names.c_str()).c_str());
 
     if (!ConfigStore::write_file_atomic(target.c_str(), body.c_str(), body.size())) {
         if (out_err) {
@@ -436,16 +615,8 @@ bool run_firewall_action(const char *action, const ConfigStore *cfg, const Netwo
 
 bool run_network_diagnostic(DiagnosticKind kind, const char *target, const NetworkPaths &paths,
                             ui::String *out_text) {
-    if (!target || !target[0]) {
-        if (out_text) *out_text = loc_str("Enter a host or IP target", "Ingresá un host o IP");
+    if (!is_valid_diag_target(target, out_text)) {
         return false;
-    }
-    for (size_t i = 0; target[i]; i++) {
-        unsigned char c = static_cast<unsigned char>(target[i]);
-        if (!(isalnum(c) || c == '.' || c == '-' || c == ':')) {
-            if (out_text) *out_text = loc_str("Invalid target characters", "Caracteres inválidos");
-            return false;
-        }
     }
     if (kind == DiagnosticKind::Ping) {
         const char *const argv[] = {paths.ping_bin, "-c", "1", "-W", "2", target, nullptr};
@@ -454,8 +625,8 @@ bool run_network_diagnostic(DiagnosticKind kind, const char *target, const Netwo
             if (out_text) *out_text = ui::move(cap);
             return true;
         }
-        const char *const host_ping[] = {"/bin/ping", "-c", "1", "-W", "2", target, nullptr};
-        if (strcmp(paths.ping_bin, "/bin/ping") != 0 || access("/bin/ping", X_OK) == 0) {
+        if (strcmp(paths.ping_bin, "/bin/ping") != 0 && access("/bin/ping", X_OK) == 0) {
+            const char *const host_ping[] = {"/bin/ping", "-c", "1", "-W", "2", target, nullptr};
             if (run_tool_capture("/bin/ping", host_ping, &cap, 3000)) {
                 if (out_text) *out_text = ui::move(cap);
                 return true;
@@ -472,34 +643,146 @@ bool run_network_diagnostic(DiagnosticKind kind, const char *target, const Netwo
         if (out_text) *out_text = ui::move(cap);
         return true;
     }
-    struct addrinfo hints {};
-    hints.ai_family = AF_UNSPEC;
-    struct addrinfo *res = nullptr;
-    int rc = getaddrinfo(target, nullptr, &hints, &res);
-    if (rc != 0 || !res) {
-        if (out_text) *out_text = ui::String::format("DNS error: %s", gai_strerror(rc));
+    return resolve_dns_getaddrinfo(target, out_text);
+}
+
+void cancel_network_diagnostic(AsyncNetworkDiagTask *task) {
+    if (!task) return;
+    if (task->loop) {
+        if (task->fd_watch != 0) {
+            task->loop->remove_fd(task->fd_watch);
+            task->fd_watch = 0;
+        }
+        if (task->timeout_id != 0) {
+            task->loop->cancel_timer(task->timeout_id);
+            task->timeout_id = 0;
+        }
+    }
+    if (task->pipe_fd >= 0) {
+        close(task->pipe_fd);
+        task->pipe_fd = -1;
+    }
+    if (task->pid > 0) {
+        kill(task->pid, SIGKILL);
+        int st = 0;
+        while (waitpid(task->pid, &st, 0) < 0 && errno == EINTR) {
+        }
+        task->pid = -1;
+    }
+    task->output.clear();
+    task->on_done = nullptr;
+    task->loop = nullptr;
+}
+
+bool start_network_diagnostic_async(DiagnosticKind kind, const char *target, ui::EventLoop *loop,
+                                    AsyncNetworkDiagTask *task,
+                                    ui::Callback<void(bool ok, const ui::String &output)> on_done,
+                                    const NetworkPaths &paths) {
+    if (!task) return false;
+    cancel_network_diagnostic(task);
+
+    ui::String err;
+    if (!is_valid_diag_target(target, &err)) {
+        if (on_done) on_done(false, err);
         return false;
     }
-    ui::String resolved;
-    for (struct addrinfo *it = res; it; it = it->ai_next) {
-        char buf[INET6_ADDRSTRLEN] = {};
-        if (it->ai_family == AF_INET) {
-            inet_ntop(AF_INET, &reinterpret_cast<struct sockaddr_in *>(it->ai_addr)->sin_addr, buf,
-                      sizeof(buf));
-        } else if (it->ai_family == AF_INET6) {
-            inet_ntop(AF_INET6, &reinterpret_cast<struct sockaddr_in6 *>(it->ai_addr)->sin6_addr,
-                      buf, sizeof(buf));
-        }
-        if (buf[0]) {
-            if (!resolved.empty()) resolved.append(", ");
-            resolved.append(buf);
-        }
+    if (!loop) {
+        ui::String out;
+        bool ok = run_network_diagnostic(kind, target, paths, &out);
+        if (on_done) on_done(ok, out);
+        return true;
     }
-    freeaddrinfo(res);
-    if (out_text) {
-        *out_text = ui::String::format("%s -> %s", target, resolved.c_str());
+
+    const char *exec_bin = nullptr;
+    if (kind == DiagnosticKind::Ping) {
+        if (paths.ping_bin && access(paths.ping_bin, X_OK) == 0) {
+            exec_bin = paths.ping_bin;
+        } else if (access("/bin/ping", X_OK) == 0) {
+            exec_bin = "/bin/ping";
+        } else {
+            if (on_done) on_done(false, ui::String("Ping failed or unavailable"));
+            return false;
+        }
+    } else if (paths.nslookup_bin && access(paths.nslookup_bin, X_OK) == 0) {
+        exec_bin = paths.nslookup_bin;
     }
-    return !resolved.empty();
+
+    int pfd[2];
+    if (pipe2(pfd, O_NONBLOCK | O_CLOEXEC) != 0) {
+        ui::String out;
+        bool ok = run_network_diagnostic(kind, target, paths, &out);
+        if (on_done) on_done(ok, out);
+        return true;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        if (on_done) on_done(false, ui::String("fork() failed for diagnostic"));
+        return false;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        int fl = fcntl(pfd[1], F_GETFL, 0);
+        if (fl >= 0) fcntl(pfd[1], F_SETFL, fl & ~O_NONBLOCK);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        if (kind == DiagnosticKind::Ping) {
+            const char *const argv[] = {exec_bin, "-c", "1", "-W", "2", target, nullptr};
+            execv(exec_bin, const_cast<char *const *>(argv));
+            _exit(127);
+        }
+        if (exec_bin) {
+            const char *const argv[] = {exec_bin, target, nullptr};
+            execv(exec_bin, const_cast<char *const *>(argv));
+        }
+        ui::String res;
+        bool dns_ok = resolve_dns_getaddrinfo(target, &res);
+        if (!res.empty()) {
+            ssize_t wr = write(STDOUT_FILENO, res.c_str(), res.size());
+            (void)wr;
+        }
+        _exit(dns_ok ? 0 : 1);
+    }
+
+    close(pfd[1]);
+    task->pid = pid;
+    task->pipe_fd = pfd[0];
+    task->kind = kind;
+    task->target = target;
+    task->output.clear();
+    task->loop = loop;
+    task->on_done = ui::move(on_done);
+
+    task->fd_watch = loop->add_fd(task->pipe_fd, POLLIN | POLLHUP, [task](short) {
+        char buf[512];
+        bool eof = false;
+        while (task->pipe_fd >= 0) {
+            ssize_t n = read(task->pipe_fd, buf, sizeof(buf) - 1);
+            if (n > 0) {
+                if (task->output.size() < 8192) {
+                    task->output.append(buf, static_cast<size_t>(n));
+                }
+            } else if (n == 0) {
+                eof = true;
+                break;
+            } else {
+                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+                    break;
+                }
+                eof = true;
+                break;
+            }
+        }
+        if (eof) {
+            finish_async_diag(task, false);
+        }
+    });
+
+    task->timeout_id = loop->add_timer(3000, 0, [task]() { finish_async_diag(task, true); });
+    return true;
 }
 
 } // namespace settings

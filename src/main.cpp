@@ -11,9 +11,29 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
+
+ui::String default_sandbox_dir() {
+    const char *xdg = getenv("XDG_CACHE_HOME");
+    if (xdg && xdg[0] == '/') {
+        return ui::String::format("%s/brisa-settings-sandbox", xdg);
+    }
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/') {
+        return ui::String::format("%s/.cache/brisa-settings-sandbox", home);
+    }
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    if (rt && rt[0] == '/') {
+        return ui::String::format("%s/brisa-settings-sandbox", rt);
+    }
+    ui::String dir = ui::String::format("/tmp/brisa-settings-sandbox-%u",
+                                        static_cast<unsigned>(getuid()));
+    mkdir(dir.c_str(), 0700);
+    return dir;
+}
 
 struct Options {
     bool has_theme = false;
@@ -93,7 +113,8 @@ int main(int argc, char **argv) {
     if (opts.sandbox_dir && opts.sandbox_dir[0]) {
         sapp.config().set_sandbox_dir(opts.sandbox_dir);
     } else if (!opts.force_no_sandbox && !settings::ConfigStore::is_brisa_os_runtime()) {
-        sapp.config().set_sandbox_dir("/tmp/brisa-settings-sandbox");
+        ui::String sb = default_sandbox_dir();
+        sapp.config().set_sandbox_dir(sb.c_str());
         if (opts.verbose) {
             printf("[INIT] settings: host runtime detected, sandboxing writes to %s\n",
                    sapp.config().sandbox_dir().c_str());
@@ -110,17 +131,29 @@ int main(int argc, char **argv) {
         ui::String saved_t = sapp.config().get_string("appearance.theme", "light");
         settings::ConfigStore::parse_theme_mode(saved_t.c_str(), &start_theme);
     }
+    ui::ThemeMode base_theme = ui::ThemeMode::Light;
+    {
+        ui::String saved_base = sapp.config().get_string("appearance.last_base_theme", "light");
+        settings::ConfigStore::parse_theme_mode(saved_base.c_str(), &base_theme);
+        if (base_theme == ui::ThemeMode::HighContrast) base_theme = ui::ThemeMode::Light;
+    }
     if (start_theme == ui::ThemeMode::HighContrast) {
+        ui::set_theme(base_theme);
+        if (opts.has_accent) {
+            ui::set_accent_color(opts.accent);
+        } else if (sapp.config().has_key("appearance.accent")) {
+            ui::set_accent_color(
+                sapp.config().get_color("appearance.accent", ui::active_theme().accent));
+        }
         ui::a11y().set_high_contrast(true);
     } else {
         ui::set_theme(start_theme);
-    }
-
-    if (opts.has_accent) {
-        ui::set_accent_color(opts.accent);
-    } else if (sapp.config().has_key("appearance.accent")) {
-        ui::set_accent_color(
-            sapp.config().get_color("appearance.accent", ui::active_theme().accent));
+        if (opts.has_accent) {
+            ui::set_accent_color(opts.accent);
+        } else if (sapp.config().has_key("appearance.accent")) {
+            ui::set_accent_color(
+                sapp.config().get_color("appearance.accent", ui::active_theme().accent));
+        }
     }
 
     if (opts.lang && opts.lang[0]) {

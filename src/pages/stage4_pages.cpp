@@ -22,6 +22,7 @@ namespace {
 class NetworkPage : public SettingsPage {
   public:
     ~NetworkPage() override {
+        cancel_network_diagnostic(&diag_task_);
         if (hosts_dialog_ && hosts_dialog_->is_open()) {
             hosts_dialog_->close(ui::DialogResult::Cancel);
         }
@@ -112,6 +113,7 @@ class NetworkPage : public SettingsPage {
     void on_enter() override { on_refresh(); }
 
     void on_leave() override {
+        cancel_network_diagnostic(&diag_task_);
         if (hosts_dialog_ && hosts_dialog_->is_open()) {
             hosts_dialog_->close(ui::DialogResult::Cancel);
         }
@@ -183,9 +185,11 @@ class NetworkPage : public SettingsPage {
             ui::String fw_out;
             bool ok = run_firewall_action("status", ctx_ ? ctx_->config : nullptr, NetworkPaths(),
                                           true, &fw_out);
-            fw_exp_->set_summary_pill(ok ? loc_str("nftables", "nftables")
-                                         : loc_str("Host", "Host"),
-                                      ok ? PillTone::Success : PillTone::Neutral);
+            bool active = ok && strstr(fw_out.c_str(), "empty") == nullptr;
+            fw_exp_->set_summary_pill(
+                active ? loc_str("nftables", "nftables")
+                       : (ok ? loc_str("Empty", "Vacío") : loc_str("Host", "Host")),
+                active ? PillTone::Success : (ok ? PillTone::Warning : PillTone::Neutral));
             fw_status_lbl_->set_text(fw_out.c_str());
         }
     }
@@ -306,16 +310,23 @@ class NetworkPage : public SettingsPage {
 
     void run_diag(DiagnosticKind kind) {
         if (!diag_input_ || !diag_out_lbl_) return;
-        ui::String res;
-        bool ok = run_network_diagnostic(kind, diag_input_->text().c_str(), NetworkPaths(), &res);
-        diag_out_lbl_->set_text(res.c_str());
+        diag_out_lbl_->set_text(loc_str("Running diagnostic...", "Ejecutando diagnóstico..."));
         diag_out_lbl_->set_visible(true);
         diag_out_lbl_->invalidate_layout();
-        if (ctx_ && ctx_->show_toast) {
-            ctx_->show_toast(ok ? loc_str("Diagnostic succeeded", "Diagnóstico exitoso")
-                                : loc_str("Diagnostic failed", "Falló el diagnóstico"),
-                             !ok, nullptr);
-        }
+        start_network_diagnostic_async(
+            kind, diag_input_->text().c_str(), ctx_ ? ctx_->loop : nullptr, &diag_task_,
+            [this](bool ok, const ui::String &res) {
+                if (diag_out_lbl_) {
+                    diag_out_lbl_->set_text(res.c_str());
+                    diag_out_lbl_->set_visible(true);
+                    diag_out_lbl_->invalidate_layout();
+                }
+                if (ctx_ && ctx_->show_toast) {
+                    ctx_->show_toast(ok ? loc_str("Diagnostic succeeded", "Diagnóstico exitoso")
+                                        : loc_str("Diagnostic failed", "Falló el diagnóstico"),
+                                     !ok, nullptr);
+                }
+            });
     }
 
     void open_hosts_dialog() {
@@ -375,6 +386,7 @@ class NetworkPage : public SettingsPage {
     ui::Dialog *hosts_dialog_ = nullptr;
     ui::TextBox *host_ip_input_ = nullptr;
     ui::TextBox *host_name_input_ = nullptr;
+    AsyncNetworkDiagTask diag_task_;
 };
 
 /* ---------------- 2. DevicesInputPage ---------------- */
@@ -527,7 +539,10 @@ class DevicesInputPage : public SettingsPage {
             it.category_en = "Devices & Input";
             it.category_es = "Dispositivos y entrada";
             it.keywords = "keyboard keymap layout us es latam repeat loadkeys teclado";
-            it.value_provider = []() { return load_input_state().active_keymap; };
+            it.value_provider = [this]() {
+                const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+                return load_input_state(cfg).active_keymap;
+            };
             index.add(ui::move(it));
         }
         {
@@ -762,29 +777,36 @@ class AppsNotifyPage : public SettingsPage {
         test_toast_btn_ = new ui::Button("", ui::ButtonVariant::Accent);
         test_toast_btn_->on_click = [this]() {
             ui::String resp;
+            const ConfigStore *cfg = ctx_ ? ctx_->config : nullptr;
             bool ok = send_test_notification(
                 loc_str("Brisa Settings", "Configuración de Brisa"),
                 loc_str("Test desktop notification from Apps & Notifications",
                         "Notificación de prueba desde Configuración"),
-                AppsNotifyPaths(), &resp);
+                cfg, AppsNotifyPaths(), &resp);
             on_refresh();
             if (ctx_ && ctx_->show_toast) {
-                ctx_->show_toast(ok ? loc_str("Notification sent to desktop",
-                                              "Notificación enviada al escritorio")
-                                    : loc_str("notify.sock offline (desktop-shell inactive)",
-                                              "notify.sock sin conexión (desktop-shell inactivo)"),
-                                 !ok, nullptr);
+                ctx_->show_toast(
+                    ok ? loc_str("Notification sent to desktop",
+                                 "Notificación enviada al escritorio")
+                       : (resp.empty()
+                              ? loc_str("notify.sock offline (desktop-shell inactive)",
+                                        "notify.sock sin conexión (desktop-shell inactivo)")
+                              : resp.c_str()),
+                    !ok, nullptr);
             }
         };
         clear_notify_btn_ = new ui::Button("", ui::ButtonVariant::Standard);
         clear_notify_btn_->on_click = [this]() {
             ui::String resp;
-            bool ok = clear_desktop_notifications(AppsNotifyPaths(), &resp);
+            const ConfigStore *cfg = ctx_ ? ctx_->config : nullptr;
+            bool ok = clear_desktop_notifications(cfg, AppsNotifyPaths(), &resp);
             on_refresh();
             if (ctx_ && ctx_->show_toast) {
                 ctx_->show_toast(ok ? loc_str("Cleared desktop notifications",
                                               "Notificaciones limpiadas")
-                                    : loc_str("notify.sock offline", "notify.sock sin conexión"),
+                                    : (resp.empty()
+                                           ? loc_str("notify.sock offline", "notify.sock sin conexión")
+                                           : resp.c_str()),
                                  !ok, nullptr);
             }
         };
@@ -829,12 +851,16 @@ class AppsNotifyPage : public SettingsPage {
         }
 
         ui::Vec<AppEntryInfo> apps = collect_registered_apps(ctx_ ? ctx_->config : nullptr);
+        app_pins_.clear();
+        app_desk_.clear();
         apps_exp_->body()->clear_children();
         apps_exp_->set_summary_pill(ui::String::format("%zu", apps.size()).c_str(),
                                     PillTone::Accent);
         const char *lang = settings_locale();
         for (size_t i = 0; i < apps.size(); i++) {
             const AppEntryInfo &a = apps[i];
+            app_pins_.push_back(a.pinned);
+            app_desk_.push_back(a.desktop_icon);
             auto *row = new ui::Row();
             row->set_main_align(ui::MainAlign::SpaceBetween);
             row->set_cross_align(ui::Align::Center);
@@ -855,28 +881,33 @@ class AppsNotifyPage : public SettingsPage {
             auto *btns = new ui::Row();
             btns->set_gap(6);
             ui::String id_copy = a.id;
-            bool next_pin = !a.pinned;
+            size_t row_idx = i;
             auto *pin_btn = new ui::Button(
                 a.pinned ? loc_str("Unpin", "Desfijar") : loc_str("Pin", "Fijar"),
                 a.pinned ? ui::ButtonVariant::Accent : ui::ButtonVariant::Standard);
-            pin_btn->on_click = [this, pin_btn, id_copy, next_pin]() {
+            pin_btn->on_click = [this, pin_btn, id_copy, row_idx]() {
+                if (row_idx >= app_pins_.size()) return;
+                bool next_pin = !app_pins_[row_idx];
                 if (set_app_taskbar_pinned(id_copy.c_str(), next_pin,
                                            ctx_ ? ctx_->config : nullptr)) {
+                    app_pins_[row_idx] = next_pin;
                     pin_btn->set_variant(next_pin ? ui::ButtonVariant::Accent
                                                   : ui::ButtonVariant::Standard);
-                    pin_btn->set_label(next_pin ? loc_str("Pinned", "Fijado")
-                                                : loc_str("Unpinned", "Sin fijar"));
+                    pin_btn->set_label(next_pin ? loc_str("Unpin", "Desfijar")
+                                                : loc_str("Pin", "Fijar"));
                 }
             };
 
-            bool next_desk = !a.desktop_icon;
             auto *desk_btn = new ui::Button(
                 a.desktop_icon ? loc_str("Desktop: On", "Escritorio: Sí")
                                : loc_str("Desktop: Off", "Escritorio: No"),
                 ui::ButtonVariant::Standard);
-            desk_btn->on_click = [this, desk_btn, id_copy, next_desk]() {
+            desk_btn->on_click = [this, desk_btn, id_copy, row_idx]() {
+                if (row_idx >= app_desk_.size()) return;
+                bool next_desk = !app_desk_[row_idx];
                 if (set_app_desktop_icon(id_copy.c_str(), next_desk,
                                          ctx_ ? ctx_->config : nullptr)) {
+                    app_desk_[row_idx] = next_desk;
                     desk_btn->set_label(next_desk ? loc_str("Desktop: On", "Escritorio: Sí")
                                                   : loc_str("Desktop: Off", "Escritorio: No"));
                 }
@@ -991,6 +1022,8 @@ class AppsNotifyPage : public SettingsPage {
     SectionHeader *sec_apps_ = nullptr;
     ExpanderCard *apps_exp_ = nullptr;
     ExpanderCard *assoc_exp_ = nullptr;
+    ui::Vec<bool> app_pins_;
+    ui::Vec<bool> app_desk_;
 };
 
 } // namespace

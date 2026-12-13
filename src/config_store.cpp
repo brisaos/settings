@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace settings {
@@ -110,6 +112,18 @@ char *trim_inplace(char *s) {
     return s;
 }
 
+uint64_t next_temp_nonce() {
+    uint64_t r = 0;
+    if (getrandom(&r, sizeof(r), 0) == static_cast<ssize_t>(sizeof(r)) && r != 0) {
+        return r;
+    }
+    struct timespec ts {};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (static_cast<uint64_t>(ts.tv_nsec) << 16) ^
+           static_cast<uint64_t>(ts.tv_sec) ^
+           static_cast<uint64_t>(getpid());
+}
+
 } // namespace
 
 ConfigStore::ConfigStore() {
@@ -127,7 +141,7 @@ void ConfigStore::init_default_paths() {
     if (rt && rt[0] == '/') {
         runtime_dir_ = rt;
     } else {
-        runtime_dir_ = "/tmp";
+        runtime_dir_ = ui::String::format("/tmp/brisa-runtime-%u", static_cast<unsigned>(getuid()));
     }
 }
 
@@ -174,15 +188,28 @@ bool ConfigStore::ensure_parent_dirs(const char *file_path) {
     return mkdir_recursive(dir.c_str());
 }
 
-bool ConfigStore::write_file_atomic(const char *path, const char *content, size_t len) {
+bool ConfigStore::write_file_atomic(const char *path, const char *content, size_t len,
+                                  unsigned int mode) {
     if (!path || !path[0] || !content) {
         return false;
     }
     if (!ensure_parent_dirs(path)) {
         return false;
     }
-    ui::String tmp = ui::String::format("%s.tmp.%d", path, static_cast<int>(getpid()));
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    ui::String tmp;
+    int fd = -1;
+    for (int attempt = 0; attempt < 16; attempt++) {
+        tmp = ui::String::format("%s.tmp.%d.%08llx", path, static_cast<int>(getpid()),
+                                 static_cast<unsigned long long>(next_temp_nonce()));
+        fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                  static_cast<mode_t>(mode));
+        if (fd >= 0) {
+            break;
+        }
+        if (errno != EEXIST) {
+            return false;
+        }
+    }
     if (fd < 0) {
         return false;
     }
@@ -281,7 +308,7 @@ void ConfigStore::sync_runtime_compat_files() const {
     ui::String rt_conf = ui::String::format("%s/brisa-settings.conf", runtime_dir_.c_str());
     write_file_atomic(rt_conf.c_str(), ini.c_str(), ini.size());
 
-    if (has_key("appearance.theme")) {
+    if (dirty_theme_ && has_key("appearance.theme")) {
         ui::ThemeMode mode = ui::ThemeMode::Light;
         ui::String raw = get_string("appearance.theme", "light");
         if (parse_theme_mode(raw.c_str(), &mode)) {
@@ -289,19 +316,22 @@ void ConfigStore::sync_runtime_compat_files() const {
             ui::String p = ui::String::format("%s/theme.conf", runtime_dir_.c_str());
             write_file_atomic(p.c_str(), body.c_str(), body.size());
         }
+        dirty_theme_ = false;
     }
-    if (has_key("display.brightness")) {
+    if (dirty_display_ && has_key("display.brightness")) {
         int32_t br = ui::clamp(get_int("display.brightness", 80), 0, 100);
         ui::String body = ui::String::format("brightness=%d\n", br);
         ui::String p = ui::String::format("%s/display.conf", runtime_dir_.c_str());
         write_file_atomic(p.c_str(), body.c_str(), body.size());
+        dirty_display_ = false;
     }
-    if (has_key("audio.volume") || has_key("audio.muted")) {
+    if (dirty_audio_ && (has_key("audio.volume") || has_key("audio.muted"))) {
         int32_t vol = ui::clamp(get_int("audio.volume", 70), 0, 100);
         bool muted = get_bool("audio.muted", false);
         ui::String body = ui::String::format("volume=%d\nmuted=%d\n", vol, muted ? 1 : 0);
         ui::String p = ui::String::format("%s/audio.conf", runtime_dir_.c_str());
         write_file_atomic(p.c_str(), body.c_str(), body.size());
+        dirty_audio_ = false;
     }
 }
 
@@ -341,6 +371,13 @@ ui::String ConfigStore::get_string(const char *key, const char *fallback) const 
 bool ConfigStore::set_string(const char *key, const char *value) {
     if (!is_valid_key(key)) {
         return false;
+    }
+    if (strcmp(key, "appearance.theme") == 0) {
+        dirty_theme_ = true;
+    } else if (strcmp(key, "display.brightness") == 0) {
+        dirty_display_ = true;
+    } else if (strcmp(key, "audio.volume") == 0 || strcmp(key, "audio.muted") == 0) {
+        dirty_audio_ = true;
     }
     int32_t idx = find_index(key);
     if (idx >= 0) {
@@ -483,6 +520,18 @@ const char *ConfigStore::theme_mode_name(ui::ThemeMode m) {
     default:
         return "light";
     }
+}
+
+uint64_t next_temp_nonce() {
+    uint64_t r = 0;
+    if (getrandom(&r, sizeof(r), 0) == static_cast<ssize_t>(sizeof(r)) && r != 0) {
+        return r;
+    }
+    struct timespec ts {};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (static_cast<uint64_t>(ts.tv_nsec) << 16) ^
+           static_cast<uint64_t>(ts.tv_sec) ^
+           static_cast<uint64_t>(getpid());
 }
 
 } // namespace settings

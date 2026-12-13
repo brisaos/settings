@@ -66,10 +66,11 @@ bool set_mime_default_app(const char *mime_or_ext, const char *app_id, ConfigSto
 NotifyStatus collect_notify_status(const ConfigStore *cfg = nullptr,
                                    const AppsNotifyPaths &paths = AppsNotifyPaths());
 bool set_dnd_enabled(bool enabled, ConfigStore *cfg = nullptr);
-bool send_test_notification(const char *summary, const char *body,
+bool send_test_notification(const char *summary, const char *body, const ConfigStore *cfg = nullptr,
                             const AppsNotifyPaths &paths = AppsNotifyPaths(),
                             ui::String *out_resp = nullptr);
-bool clear_desktop_notifications(const AppsNotifyPaths &paths = AppsNotifyPaths(),
+bool clear_desktop_notifications(const ConfigStore *cfg = nullptr,
+                                 const AppsNotifyPaths &paths = AppsNotifyPaths(),
                                  ui::String *out_resp = nullptr);
 
 } // namespace settings

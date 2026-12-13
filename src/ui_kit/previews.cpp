@@ -645,12 +645,16 @@ void MonitorMapWidget::paint(ui::PaintContext &ctx) {
                           sel ? th.text_on_accent : th.text_primary);
         }
 
-        if (ctx.push_clip(gfx::Rect{r.x + 40, r.y + 8, ui::max(0, r.w - 48), r.h - 16})) {
-            const MonitorInfo &m = monitors_[i];
-            if (ft && ft->valid()) {
+        const MonitorInfo &m = monitors_[i];
+        if (ft && ft->valid()) {
+            if (ctx.push_clip(gfx::Rect{r.x + 40, r.y + 8, ui::max(0, r.w - 48), 28})) {
                 ctx.draw_text(*ft, r.x + 42, r.y + 12, m.name.c_str(), th.text_primary);
+                ctx.pop_clip();
             }
-            if (fc && fc->valid()) {
+        }
+        if (fc && fc->valid()) {
+            if (ctx.push_clip(gfx::Rect{r.x + 8, r.y + 38, ui::max(0, r.w - 16),
+                                        ui::max(0, r.h - 44)})) {
                 int32_t hz = (m.refresh_mhz + 500) / 1000;
                 ui::String res = ui::String::format("%dx%d · %d Hz", m.mode_w > 0 ? m.mode_w : m.logical_w,
                                                     m.mode_h > 0 ? m.mode_h : m.logical_h, hz);
@@ -659,8 +663,8 @@ void MonitorMapWidget::paint(ui::PaintContext &ctx) {
                     "%s%dx", m.primary ? loc_str("Primary · ", "Principal · ") : "", m.scale);
                 ctx.draw_text(*fc, r.x + 12, r.y + 58, info.c_str(),
                               sel ? th.accent : th.text_secondary);
+                ctx.pop_clip();
             }
-            ctx.pop_clip();
         }
     }
 }

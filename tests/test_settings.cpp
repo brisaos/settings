@@ -23,6 +23,7 @@
 #include <assert.h>
 #include <linux/input-event-codes.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -979,6 +980,21 @@ void test_services_and_auth_backends() {
     assert(!p3.password_required);
     assert(p3.display_name == "Matias Dev");
 
+    /* Auth file must be 0600 and preserve comments & other user entries. */
+    ui::String auth_p = cfg.resolve_system_path("/etc/brisa-auth.conf");
+    struct stat auth_st {};
+    assert(stat(auth_p.c_str(), &auth_st) == 0 && (auth_st.st_mode & 0777) == 0600);
+    write_text_file(auth_p.c_str(), "# header\nbrisa:Brisa::\nalice:Alice Dev:s1:h1\n");
+    assert(settings::save_lock_profile("Matias", "pw123", false, &cfg, "/etc/brisa-auth.conf", &err));
+    FILE *af = fopen(auth_p.c_str(), "r");
+    assert(af != nullptr);
+    ui::String acontent;
+    char abuf[256];
+    while (fgets(abuf, sizeof(abuf), af)) acontent.append(abuf);
+    fclose(af);
+    assert(strstr(acontent.c_str(), "# header") != nullptr);
+    assert(strstr(acontent.c_str(), "alice:Alice Dev:s1:h1") != nullptr);
+
     printf("[PASS] test_services_and_auth_backends\n");
 }
 
@@ -1079,6 +1095,11 @@ void test_personalization_and_display_backends() {
     close(srv);
     unlink(ctl_sock.c_str());
 
+    /* Output token & compositor IPC injection rejection. */
+    assert(!settings::save_display_scale_preference(&cfg, "DP-1\nSHUTDOWN", 150));
+    assert(!settings::send_compositor_ctl(&cfg, "SET_REPEAT 25 300\nSHUTDOWN", nullptr,
+                                           ctl_sock.c_str()));
+
     printf("[PASS] test_personalization_and_display_backends\n");
 }
 
@@ -1144,7 +1165,7 @@ void test_ui_kit_previews() {
     col->add_child(mmap);
 
     host.set_root(col, true);
-    host.layout(760, 720);
+    host.layout(760, 1024);
 
     /* Pointer click on 2nd accent swatch and keyboard selection in gallery + monitor map. */
     ui::PointerEvent click;
@@ -1163,16 +1184,31 @@ void test_ui_kit_previews() {
     assert(mmap->on_key(kr));
     assert(sel_mon == 1);
 
-    auto *fb = static_cast<uint32_t *>(calloc(760u * 720u, sizeof(uint32_t)));
+    auto *fb = static_cast<uint32_t *>(calloc(760u * 1024u, sizeof(uint32_t)));
     assert(fb != nullptr);
-    gfx::Canvas c(fb, 760, 720);
+    gfx::Canvas c(fb, 760, 1024);
     ui::set_theme(ui::ThemeMode::Light);
-    host.paint(c, gfx::Rect{0, 0, 760, 720}, 120u);
+    host.paint(c, gfx::Rect{0, 0, 760, 1024}, 120u);
     uint32_t p_light = fb[preview->bounds().y * 760 + preview->bounds().x + 40];
     ui::set_theme(ui::ThemeMode::Dark);
-    host.paint(c, gfx::Rect{0, 0, 760, 720}, 120u);
+    host.paint(c, gfx::Rect{0, 0, 760, 1024}, 120u);
     uint32_t p_dark = fb[preview->bounds().y * 760 + preview->bounds().x + 40];
     assert(p_light != p_dark);
+
+    /* MonitorMapWidget resolution/info text at x = r.x + 12..38 must not be clipped out when fonts exist. */
+    const gfx::Font *fc = ui::fonts().get(ui::FontRole::Regular, 11u, 120u);
+    if (fc && fc->valid()) {
+        gfx::Rect mr0 = mmap->monitor_rect(0);
+        assert(mr0.y + mr0.h <= 1024);
+        int left_band_non_bg = 0;
+        uint32_t bg_sample = fb[(mr0.y + 50) * 760 + mr0.x + 4];
+        for (int32_t y = mr0.y + 40; y < mr0.y + mr0.h - 8; y++) {
+            for (int32_t x = mr0.x + 12; x < mr0.x + 38; x++) {
+                if (fb[y * 760 + x] != bg_sample) left_band_non_bg++;
+            }
+        }
+        assert(left_band_non_bg > 0);
+    }
     free(fb);
 
     ui::set_theme(ui::ThemeMode::Light);
@@ -1214,22 +1250,72 @@ void test_network_backend() {
 
     /* Host editing & DNS saving in sandbox. */
     ui::String err;
-    assert(settings::add_hosts_entry("10.0.2.20", "brisa-srv", &cfg, np, &err));
+    assert(settings::add_hosts_entry("10.0.2.20", "brisa-srv api.local", &cfg, np, &err));
+    assert(!settings::add_hosts_entry("10.0.2.21", "evil\n0.0.0.0 bank", &cfg, np, &err));
+    assert(!settings::add_hosts_entry("10.0.2.21", "bad#comment", &cfg, np, &err));
+    assert(!settings::add_hosts_entry("10.0.2.21", "-leadinghyphen", &cfg, np, &err));
+    assert(!settings::add_hosts_entry("10.0.2.21", "bad..dots", &cfg, np, &err));
     ui::Vec<ui::String> servers;
     servers.push_back(ui::String("9.9.9.9"));
     assert(settings::save_resolv_nameservers(servers, &cfg, np, &err));
     settings::NetworkSnapshot ns2 = settings::collect_network_info(&cfg, np, false);
     assert(ns2.hosts.size() == 2 && ns2.nameservers.size() == 1 && ns2.nameservers[0] == "9.9.9.9");
 
-    /* Firewall mutation and netctl must be blocked in sandbox. */
+    /* Firewall mutation and netctl must be blocked in sandbox and on invalid tokens. */
     assert(!settings::run_firewall_action("apply", &cfg, np, true, &err));
     assert(!settings::send_net_control("RENEW", "eth0", &cfg, np, true, &err));
+    assert(!settings::send_net_control("RENEW", "eth0\nDOWN eth0", nullptr, np, true, &err));
+    assert(!settings::send_net_control("BADCMD", "eth0", nullptr, np, true, &err));
 
     /* Live DNS lookup fallback (localhost). */
     ui::String dns_out;
     assert(settings::run_network_diagnostic(settings::DiagnosticKind::Dns, "localhost", np, &dns_out));
     assert(strstr(dns_out.c_str(), "127.0.0.1") != nullptr ||
            strstr(dns_out.c_str(), "::1") != nullptr);
+
+    /* Non-blocking EventLoop Ping diagnostic + cancel path. */
+    ui::String fake_ping = ui::String::format("%s/fake_ping.sh", tmp_dir);
+    write_text_file(fake_ping.c_str(), "#!/bin/sh\necho PONG \"$@\"\nexit 0\n");
+    chmod(fake_ping.c_str(), 0755);
+    settings::NetworkPaths np_ping = np;
+    np_ping.ping_bin = fake_ping.c_str();
+
+    ui::EventLoop diag_loop;
+    settings::AsyncNetworkDiagTask dtask;
+    bool done_called = false;
+    bool done_ok = false;
+    ui::String done_out;
+    assert(settings::start_network_diagnostic_async(
+        settings::DiagnosticKind::Ping, "127.0.0.1", &diag_loop, &dtask,
+        [&](bool ok, const ui::String &out) {
+            done_called = true;
+            done_ok = ok;
+            done_out = out;
+            diag_loop.quit(0);
+        },
+        np_ping));
+    diag_loop.add_timer(2000, 0, [&diag_loop]() { diag_loop.quit(1); });
+    assert(diag_loop.run() == 0);
+    assert(done_called && done_ok);
+    assert(strstr(done_out.c_str(), "PONG") != nullptr);
+
+    /* Invalid target characters are rejected safely without spawning a subprocess. */
+    ui::String bad_ping_out;
+    assert(!settings::run_network_diagnostic(settings::DiagnosticKind::Ping, "127.0.0.1;id", np,
+                                            &bad_ping_out));
+
+    /* Cancelling an in-flight async diagnostic aborts cleanly without hanging. */
+    ui::String slow_ping = ui::String::format("%s/slow_ping.sh", tmp_dir);
+    write_text_file(slow_ping.c_str(), "#!/bin/sh\nsleep 10\nexit 0\n");
+    chmod(slow_ping.c_str(), 0755);
+    settings::NetworkPaths np_slow = np;
+    np_slow.ping_bin = slow_ping.c_str();
+    done_called = false;
+    assert(settings::start_network_diagnostic_async(
+        settings::DiagnosticKind::Ping, "127.0.0.1", &diag_loop, &dtask,
+        [&](bool, const ui::String &) { done_called = true; }, np_slow));
+    settings::cancel_network_diagnostic(&dtask);
+    assert(!done_called && dtask.pid < 0);
 
     printf("[PASS] test_network_backend\n");
 }
@@ -1310,6 +1396,8 @@ void test_apps_notify_backend() {
                     "id=terminal\nname=Terminal\nicon=terminal\nexec=/bin/havoc\n"
                     "mime_types=application/x-shellscript\nextensions=sh\npinned=true\n"
                     "desktop_icon=true\n");
+    write_text_file(ui::String::format("%s/evil.app", sys_apps.c_str()).c_str(),
+                    "id=../../evil\nname=Evil\nexec=/bin/sh\n");
 
     settings::AppsNotifyPaths ap;
     ap.sys_apps_dir = sys_apps.c_str();
@@ -1323,11 +1411,25 @@ void test_apps_notify_backend() {
     assert(list[0].id == "explorer" && !list[0].pinned);
     assert(list[1].id == "terminal" && list[1].pinned && list[1].desktop_icon);
 
-    /* Pin explorer & toggle desktop_icon override cleanly. */
+    /* Pin explorer & toggle desktop_icon override cleanly without cloning exec into user .app. */
     assert(settings::set_app_taskbar_pinned("explorer", true, &cfg, ap));
     assert(settings::set_app_desktop_icon("explorer", true, &cfg, ap));
+    assert(!settings::set_app_desktop_icon("../../evil", true, &cfg, ap));
+    assert(access(ui::String::format("%s/explorer.app", usr_apps.c_str()).c_str(), F_OK) != 0);
     ui::Vec<settings::AppEntryInfo> list2 = settings::collect_registered_apps(&cfg, ap);
     assert(list2[0].pinned && list2[0].desktop_icon);
+
+    /* Pins also persist outside runtime tmpfs when using default sandbox/config pins.conf. */
+    settings::AppsNotifyPaths ap_persist;
+    ap_persist.sys_apps_dir = sys_apps.c_str();
+    ap_persist.fallback_apps_dir = "";
+    ap_persist.user_apps_dir = usr_apps.c_str();
+    ap_persist.notify_sock = "/nonexistent-notify.sock";
+    assert(settings::set_app_taskbar_pinned("explorer", true, &cfg, ap_persist));
+    unlink(ui::String::format("%s/desktop-pins.conf", cfg.runtime_dir().c_str()).c_str());
+    ui::Vec<settings::AppEntryInfo> list_after_wipe =
+        settings::collect_registered_apps(&cfg, ap_persist);
+    assert(list_after_wipe[0].pinned);
 
     /* File associations + ConfigStore MIME default override (with '/' sanitized safely). */
     assert(settings::set_mime_default_app("inode/directory", "terminal", &cfg));
@@ -1335,10 +1437,16 @@ void test_apps_notify_backend() {
     assert(assocs.size() >= 2);
     assert(assocs[0].target == "inode/directory" && assocs[0].app_id == "terminal");
 
-    /* DND + notify status offline handling. */
+    /* DND + notify status offline handling + sandbox notify.sock block. */
     assert(settings::set_dnd_enabled(true, &cfg));
     settings::NotifyStatus ns = settings::collect_notify_status(&cfg, ap);
     assert(!ns.reachable && ns.dnd_enabled);
+    ui::String nresp;
+    assert(!settings::send_test_notification("Test", "Body", &cfg, settings::AppsNotifyPaths(), &nresp));
+    assert(!nresp.empty());
+    nresp.clear();
+    assert(!settings::clear_desktop_notifications(&cfg, settings::AppsNotifyPaths(), &nresp));
+    assert(!nresp.empty());
 
     printf("[PASS] test_apps_notify_backend\n");
 }
@@ -1398,6 +1506,68 @@ void test_time_locale_backend() {
     assert(cats.size() == 2);
     assert(cats[0].code == "en" && cats[0].string_count == 2);
     assert(cats[1].code == "es" && cats[1].string_count == 1);
+
+    /* Dirty-tracked compat files must not clobber unrelated runtime files. */
+    {
+        char rt_dir[] = "/tmp/brisa_cfg_dirty_XXXXXX";
+        assert(mkdtemp(rt_dir) != nullptr);
+        ui::String cfg_p = ui::String::format("%s/settings.conf", rt_dir);
+        ui::String theme_p = ui::String::format("%s/theme.conf", rt_dir);
+        ui::String disp_p = ui::String::format("%s/display.conf", rt_dir);
+        ui::String audio_p = ui::String::format("%s/audio.conf", rt_dir);
+
+        write_text_file(theme_p.c_str(), "dark\n");
+        write_text_file(disp_p.c_str(), "scale_pct=150\n");
+        write_text_file(audio_p.c_str(), "volume=65\n");
+
+        settings::ConfigStore c2;
+        c2.set_config_path(cfg_p.c_str());
+        c2.set_runtime_dir(rt_dir);
+        c2.load();
+        c2.set_string("appearance.accent", "#ff5500");
+        assert(c2.save());
+
+        /* Unchanged compat files remain untouched. */
+        FILE *tf = fopen(theme_p.c_str(), "r");
+        assert(tf != nullptr);
+        char buf[64] = {};
+        assert(fgets(buf, sizeof(buf), tf) != nullptr);
+        fclose(tf);
+        assert(strcmp(buf, "dark\n") == 0);
+
+        /* Explicitly updating a tracked group writes that compat file. */
+        c2.set_string("appearance.theme", "light");
+        assert(c2.save());
+        tf = fopen(theme_p.c_str(), "r");
+        assert(tf != nullptr);
+        memset(buf, 0, sizeof(buf));
+        assert(fgets(buf, sizeof(buf), tf) != nullptr);
+        fclose(tf);
+        assert(strcmp(buf, "light\n") == 0);
+
+        /* Switching High Contrast on and off preserves custom accent color. */
+        ui::set_theme(ui::ThemeMode::Dark, gfx::Color::rgb(0x11, 0x99, 0x44));
+        assert(ui::active_theme().accent.to_argb() == gfx::Color::rgb(0x11, 0x99, 0x44).to_argb());
+        ui::set_theme(ui::ThemeMode::HighContrast);
+        ui::set_theme(ui::ThemeMode::Dark);
+        assert(ui::active_theme().accent.to_argb() == gfx::Color::rgb(0x11, 0x99, 0x44).to_argb());
+
+        /* write_file_atomic enforces requested permissions and ignores predictable .tmp.<pid> symlink. */
+        ui::String priv_p = ui::String::format("%s/secret.conf", rt_dir);
+        ui::String bait = ui::String::format("%s.tmp.%d", priv_p.c_str(), static_cast<int>(getpid()));
+        ui::String target_victim = ui::String::format("%s/victim.txt", rt_dir);
+        write_text_file(target_victim.c_str(), "UNTOUCHED\n");
+        assert(symlink(target_victim.c_str(), bait.c_str()) == 0);
+        assert(settings::ConfigStore::write_file_atomic(priv_p.c_str(), "key=val\n", 8, 0600));
+        struct stat pst {};
+        assert(stat(priv_p.c_str(), &pst) == 0 && (pst.st_mode & 0777) == 0600);
+        FILE *vf = fopen(target_victim.c_str(), "r");
+        assert(vf != nullptr);
+        char vbuf[32] = {};
+        assert(fgets(vbuf, sizeof(vbuf), vf) != nullptr);
+        fclose(vf);
+        assert(strcmp(vbuf, "UNTOUCHED\n") == 0);
+    }
 
     printf("[PASS] test_time_locale_backend\n");
 }

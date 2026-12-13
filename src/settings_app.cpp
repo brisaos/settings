@@ -1,6 +1,7 @@
 #include "settings_app.hpp"
 
 #include "a11y.hpp"
+#include "app.hpp"
 #include "i18n_local.hpp"
 #include "pages/core_pages.hpp"
 #include "pages/stage2_pages.hpp"
@@ -96,6 +97,7 @@ SettingsApp::SettingsApp()
       highlight_page_(nullptr),
       toast_timer_id_(0),
       user_toggled_compact_(false),
+      animations_enabled_(true),
       initialized_(false) {}
 
 SettingsApp::~SettingsApp() {
@@ -111,14 +113,14 @@ void SettingsApp::init(ui::EventLoop *loop, const char *initial_page) {
     if (loop_) {
         animator_.attach_loop(loop_);
     }
-    animator_.set_reduced_motion(ui::a11y().reduced_motion());
+    animator_.set_reduced_motion(!animations_enabled_ || ui::a11y().reduced_motion());
 
     /* Register modular pages (sorted by PageMeta::order). */
     register_stage1_pages(registry_);
     register_stage2_pages(registry_);
     register_stage3_pages(registry_);
     register_stage4_pages(registry_);
-    registry_.rebuild_search_index(search_index_);
+    registry_.rebuild_search_index(search_index_, &config_);
     for (size_t i = 0; i < registry_.count(); i++) {
         page_views_.push_back(nullptr);
     }
@@ -126,6 +128,7 @@ void SettingsApp::init(ui::EventLoop *loop, const char *initial_page) {
     /* Wire shared PageContext callbacks. */
     page_ctx_.config = &config_;
     page_ctx_.host = &host_;
+    page_ctx_.loop = loop_;
     page_ctx_.navigate_to = [this](const char *pid, const char *sid) { navigate_to(pid, sid); };
     page_ctx_.show_toast = [this](const char *msg, bool err, ui::Callback<void()> undo) {
         show_toast(msg, err, ui::move(undo));
@@ -173,6 +176,7 @@ void SettingsApp::init(ui::EventLoop *loop, const char *initial_page) {
         }
         ui::set_theme(next);
         config_.set_string("appearance.theme", ConfigStore::theme_mode_name(next));
+        config_.set_string("appearance.last_base_theme", ConfigStore::theme_mode_name(next));
         config_.save();
         notify_theme_changed();
     };
@@ -520,6 +524,9 @@ void SettingsApp::notify_theme_changed() {
 }
 
 void SettingsApp::notify_locale_changed() {
+    if (page_ctx_.window) {
+        page_ctx_.window->set_title(loc_str("Brisa Settings", "Configuración de Brisa"));
+    }
     for (size_t i = 0; i < registry_.count(); i++) {
         if (page_views_[i]) {
             registry_.at(i)->refresh_locale();
@@ -531,7 +538,7 @@ void SettingsApp::notify_locale_changed() {
 }
 
 void SettingsApp::notify_a11y_changed() {
-    animator_.set_reduced_motion(ui::a11y().reduced_motion());
+    animator_.set_reduced_motion(!animations_enabled_ || ui::a11y().reduced_motion());
     for (size_t i = 0; i < registry_.count(); i++) {
         if (page_views_[i]) {
             registry_.at(i)->on_refresh();
@@ -542,7 +549,8 @@ void SettingsApp::notify_a11y_changed() {
 }
 
 void SettingsApp::set_animations_enabled(bool enabled) {
-    animator_.set_reduced_motion(!enabled || ui::a11y().reduced_motion());
+    animations_enabled_ = enabled;
+    animator_.set_reduced_motion(!animations_enabled_ || ui::a11y().reduced_motion());
 }
 
 } // namespace settings

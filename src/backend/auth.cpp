@@ -6,7 +6,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
+#include <sys/random.h>
 #include <unistd.h>
 
 namespace settings {
@@ -25,6 +25,13 @@ constexpr uint32_t SHA256_K[64] = {
     0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u,
     0xc67178f2u,
 };
+
+void secure_zero(void *ptr, size_t len) {
+    volatile uint8_t *vp = static_cast<volatile uint8_t *>(ptr);
+    while (len--) {
+        *vp++ = 0;
+    }
+}
 
 uint32_t rotr32(uint32_t x, uint32_t n) {
     return (x >> n) | (x << (32u - n));
@@ -71,6 +78,7 @@ void sha256_compress(uint32_t state[8], const uint8_t block[64]) {
     state[5] += f;
     state[6] += g;
     state[7] += h;
+    secure_zero(w, sizeof(w));
 }
 
 void sha256_bytes(const uint8_t *data, size_t len, uint8_t out[32]) {
@@ -105,6 +113,8 @@ void sha256_bytes(const uint8_t *data, size_t len, uint8_t out[32]) {
         out[i * 4 + 2] = static_cast<uint8_t>((state[i] >> 8) & 0xffu);
         out[i * 4 + 3] = static_cast<uint8_t>(state[i] & 0xffu);
     }
+    secure_zero(buf, sizeof(buf));
+    secure_zero(state, sizeof(state));
 }
 
 bool ct_str_eq(const char *a, const char *b) {
@@ -119,24 +129,39 @@ bool ct_str_eq(const char *a, const char *b) {
     return diff == 0;
 }
 
-ui::String generate_salt_hex() {
+bool generate_salt_hex(ui::String *out_salt) {
+    if (!out_salt) return false;
     uint8_t raw[8];
-    bool ok = false;
-    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        ssize_t n = read(fd, raw, sizeof(raw));
-        close(fd);
-        ok = (n == static_cast<ssize_t>(sizeof(raw)));
-    }
-    if (!ok) {
-        struct timespec ts {};
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        uint64_t seed = static_cast<uint64_t>(ts.tv_nsec) ^
-                        (static_cast<uint64_t>(getpid()) << 24);
-        for (size_t i = 0; i < sizeof(raw); i++) {
-            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
-            raw[i] = static_cast<uint8_t>((seed >> 32) & 0xffu);
+    size_t got = 0;
+    while (got < sizeof(raw)) {
+        ssize_t n = getrandom(raw + got, sizeof(raw) - got, 0);
+        if (n > 0) {
+            got += static_cast<size_t>(n);
+        } else if (errno == EINTR) {
+            continue;
+        } else {
+            break;
         }
+    }
+    if (got < sizeof(raw)) {
+        int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            while (got < sizeof(raw)) {
+                ssize_t n = read(fd, raw + got, sizeof(raw) - got);
+                if (n > 0) {
+                    got += static_cast<size_t>(n);
+                } else if (n < 0 && errno == EINTR) {
+                    continue;
+                } else {
+                    break;
+                }
+            }
+            close(fd);
+        }
+    }
+    if (got < sizeof(raw)) {
+        secure_zero(raw, sizeof(raw));
+        return false;
     }
     static constexpr char HEX[] = "0123456789abcdef";
     char hex[17];
@@ -145,7 +170,10 @@ ui::String generate_salt_hex() {
         hex[i * 2 + 1] = HEX[raw[i] & 0x0fu];
     }
     hex[16] = '\0';
-    return ui::String(hex);
+    *out_salt = ui::String(hex);
+    secure_zero(raw, sizeof(raw));
+    secure_zero(hex, sizeof(hex));
+    return true;
 }
 
 ui::String sanitize_field(const char *s) {
@@ -207,16 +235,19 @@ bool parse_auth_file(const char *path, AuthProfile *out) {
 } // namespace
 
 ui::String hash_auth_password_hex(const char *salt, const char *password) {
-    ui::String msg;
+    ui::Vec<uint8_t> msg;
     if (salt && salt[0]) {
-        msg.append(salt);
-        msg.push_back(':');
+        for (size_t i = 0; salt[i]; i++) msg.push_back(static_cast<uint8_t>(salt[i]));
+        msg.push_back(static_cast<uint8_t>(':'));
     }
     if (password && password[0]) {
-        msg.append(password);
+        for (size_t i = 0; password[i]; i++) msg.push_back(static_cast<uint8_t>(password[i]));
     }
     uint8_t digest[32];
-    sha256_bytes(reinterpret_cast<const uint8_t *>(msg.c_str()), msg.size(), digest);
+    sha256_bytes(msg.empty() ? reinterpret_cast<const uint8_t *>("") : &msg[0], msg.size(), digest);
+    if (!msg.empty()) {
+        secure_zero(&msg[0], msg.size());
+    }
     static constexpr char HEX[] = "0123456789abcdef";
     char hex[65];
     for (int i = 0; i < 32; i++) {
@@ -224,6 +255,7 @@ ui::String hash_auth_password_hex(const char *salt, const char *password) {
         hex[i * 2 + 1] = HEX[digest[i] & 0x0fu];
     }
     hex[64] = '\0';
+    secure_zero(digest, sizeof(digest));
     return ui::String(hex);
 }
 
@@ -275,13 +307,48 @@ bool save_lock_profile(const char *display_name, const char *new_password, bool 
         salt.clear();
         hash.clear();
     } else if (new_password && new_password[0]) {
-        salt = generate_salt_hex();
+        if (!generate_salt_hex(&salt)) {
+            if (out_err) {
+                *out_err = loc_str("Cryptographic RNG unavailable for password salt",
+                                   "Generador aleatorio criptográfico no disponible");
+            }
+            return false;
+        }
         hash = hash_auth_password_hex(salt.c_str(), new_password);
     }
 
-    ui::String body = ui::String::format("%s:%s:%s:%s\n", clean_user.c_str(), clean_disp.c_str(),
-                                         salt.c_str(), hash.c_str());
-    if (!ConfigStore::write_file_atomic(resolved.c_str(), body.c_str(), body.size())) {
+    ui::String updated_line = ui::String::format("%s:%s:%s:%s\n", clean_user.c_str(),
+                                                 clean_disp.c_str(), salt.c_str(), hash.c_str());
+
+    /* Preserve comments and other user records in auth file. */
+    ui::String body;
+    bool replaced = false;
+    FILE *in = fopen(resolved.c_str(), "r");
+    if (!in && cfg && cfg->is_sandboxed()) {
+        in = fopen(target, "r");
+    }
+    if (in) {
+        char line[512];
+        size_t ulen = clean_user.size();
+        while (fgets(line, sizeof(line), in)) {
+            const char *p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            if (!replaced && strncmp(p, clean_user.c_str(), ulen) == 0 && p[ulen] == ':') {
+                body.append(updated_line);
+                replaced = true;
+            } else {
+                size_t l = strlen(line);
+                body.append(line, l);
+                if (l > 0 && line[l - 1] != '\n') body.push_back('\n');
+            }
+        }
+        fclose(in);
+    }
+    if (!replaced) {
+        body.append(updated_line);
+    }
+
+    if (!ConfigStore::write_file_atomic(resolved.c_str(), body.c_str(), body.size(), 0600)) {
         if (out_err) {
             *out_err = ui::String::format("%s (%s)",
                                           loc_str("Failed to save lock profile",
