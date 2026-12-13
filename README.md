@@ -15,10 +15,10 @@ Native modular system settings application for BrisaOS, built with `libui.a` and
   - **Home:** Live device overview card (`uname`, hostname, CPU/cores, RAM, uptime, Copy specs), quick Light/Dark/High Contrast toggles, and jump cards with live status pills across all major pages (Personalization, Display, Network, Devices, Apps, Time & Language, Accessibility, System, Storage, Lock Screen).
   - **System:** Full hardware summary, **Rename device** dialog (`/etc/hostname` + `sethostname`), memory + compressed **zram0** usage, firmware/UEFI & boot `cmdline`, **Storage & Drives** (`/proc/mounts` + `statvfs` + `/dev/disk/by-*` + safe USB `/media/*` **Eject**), Battery/AC + init **Restart / Shut down** confirmation dialogs, `/etc/services.d/*.conf` + `/run/*.pid` **Services** inspector, `/var/log/{init,kern}.log` viewer, and Settings persistence paths.
   - **Display:** Interactive `MonitorMapWidget` fed by live Wayland `wl_output` v4 + `zxdg_output_manager_v1` v3 outputs, resolution/refresh/physical dimensions readout, per-output preferred scale (`100%–200%`), and `/sys/class/backlight` + `display.conf` brightness slider.
-  - **Network & Firewall:** Interface status cards from `/run/net/ctl` & `/sys/class/net` with Renew DHCP / Release actions, `/etc/resolv.conf` & `/etc/hosts` editor dialogs, `fwctl` policy + live counter inspection, and 1-click Ping / DNS diagnostics.
+  - **Network & Firewall:** Interface status cards from `/run/net/ctl` & `/sys/class/net` with Enable/Disable (`UP`/`DOWN`), Renew DHCP, and Release actions, inline `/etc/resolv.conf` (IPv4/IPv6 + Restore DHCP) and `/etc/hosts` list/add/remove controls, `fwctl` policy + live counter inspection, and async Ping / DNS diagnostics.
   - **Devices & Input:** `/sys/class/input/event*` hardware classification, `/usr/share/keymaps/*.map` + `/etc/keymap` + `loadkeys` persistence, key repeat rate/delay sliders, live typing test box, USB drive eject summary, and `/proc/modules` kernel module viewer.
-  - **Personalization:** Live `DesktopPreviewCard` (miniature wallpaper + floating window + taskbar), Theme Mode (`Light` / `Dark` / `High Contrast`), `AccentSwatchGrid` with custom `#RRGGBB` input and live WCAG 2.1 `AA`/`AAA` contrast ratios, plus `WallpaperGallery` (`/usr/share/wallpapers/` SVG/PNG/JPEG + `Brisa Bloom`) and wallpaper fit mode persistence (`wallpaper.conf`).
-  - **Apps & Notifications:** `/usr/share/apps` + `~/.config/brisa/apps` `.app` registry manager with Start/taskbar pin and desktop icon toggles, MIME/extension default app associations, Do Not Disturb persistence, and `notify.sock` daemon status, Clear all, and Test notification triggers.
+  - **Personalization:** Live `DesktopPreviewCard` (miniature wallpaper + floating window + taskbar), Theme Mode (`Light` / `Dark` / `High Contrast`), `AccentSwatchGrid` with custom `#RRGGBB` input and live WCAG 2.1 `AA`/`AAA` contrast ratios, plus `WallpaperGallery` (`/usr/share/wallpapers/` SVG/PNG/JPEG + `Brisa Bloom`), solid color picker, and wallpaper fit mode persistence (`wallpaper.conf`).
+  - **Apps & Notifications:** `/usr/share/apps` + `~/.config/brisa/apps` `.app` registry manager with Start/taskbar pin and desktop icon toggles, interactive MIME/extension default handler selectors, Do Not Disturb persistence, and `notify.sock` daemon status, Clear all, and Test notification triggers.
   - **Time & Language:** Live local/UTC clock with 12h/24h toggle, manual Date & Time modal (`clock_settime`), grouped searchable `/usr/share/zoneinfo` region/city picker with atomic `/etc/localtime` + `/etc/timezone` updates, and `/usr/share/locale/*.lang` catalog scanner.
   - **Accessibility:** Live typography preview, Text Scale (`75%–200%`), High Contrast, Reduced Motion, Always Show Focus Rings, and an expandable BrisaOS keyboard shortcuts cheat sheet.
   - **Lock Screen:** Sign-in profile (`display_name`, username) and SHA-256 salted password management backed by `/etc/brisa-auth.conf` (with live modal configure/set/remove password dialog).
@@ -35,6 +35,7 @@ Native modular system settings application for BrisaOS, built with `libui.a` and
 | `Ctrl+1`..`Ctrl+9` | Jump directly to a sidebar category |
 | `Ctrl+R` / `F5` | Refresh live status on the active page |
 | `Tab` / `Shift+Tab` | Move keyboard focus across controls |
+| `Ctrl+Z` | Undo the active toast change (when an Undo action is shown) |
 | `Esc` | Close search palette, dismiss toast, or leave subpage |
 | `Alt+F4` / `Ctrl+Q` | Exit |
 
@@ -64,10 +65,10 @@ settings [options]
 Requires an already-built BrisaOS repository (`make` in `../../os`, or set `BRISA_OS_DIR=...`). Everything builds inside Linux (WSL/Ubuntu).
 
 ```bash
-make check                 # compile every source with -Werror
+make check                 # compile every source with -fanalyzer and -Werror
 make                       # build/settings (static)
 make unit-test             # host unit + offscreen render tests (tests/test_settings.cpp)
-make install DESTDIR=...   # installs /bin/settings and the .app descriptor
+make install DESTDIR=...   # installs /bin/settings, .app descriptor, and share/locale/*.lang
 ```
 
 From the BrisaOS repository:
@@ -83,8 +84,8 @@ bash scripts/test-settings.sh                   # headless QEMU screenshot + liv
 
 | File | Contents |
 | :--- | :--- |
-| `src/i18n_local.*` | Bilingual `en`/`es` helper and Spanish accent-folding |
-| `src/config_store.*` | Atomic INI persistence, `$XDG_RUNTIME_DIR` mirrors, and `--sandbox` path isolation |
+| `src/i18n_local.*` | App `.lang` catalog registration (`share/locale/` + `ui::i18n()`) and Spanish accent-folding |
+| `src/config_store.*` | `flock`-synchronized atomic INI persistence with reload-merge, `$XDG_RUNTIME_DIR` mirrors, and `--sandbox` isolation |
 | `src/search_index.*` | Global bilingual search engine with synonym scoring and live value providers |
 | `src/page_registry.*` | `SettingsPage` interface, `PageRegistry`, `is_available()` gating, and history stack |
 | `src/backend/sys_info.*` | Hostname, hardware, `/proc/meminfo` + `zram0`, uptime, UEFI/cmdline, battery, and PID 1 power actions |
