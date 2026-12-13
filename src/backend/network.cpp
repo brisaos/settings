@@ -4,6 +4,7 @@
 
 #include "backend/network.hpp"
 
+#include "backend/util.hpp"
 #include "i18n_local.hpp"
 
 #include <arpa/inet.h>
@@ -17,9 +18,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -27,63 +27,8 @@ namespace settings {
 
 namespace {
 
-void trim_line(char *s) {
-    if (!s) return;
-    size_t len = strlen(s);
-    while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' || s[len - 1] == ' ' ||
-                       s[len - 1] == '\t')) {
-        s[--len] = '\0';
-    }
-    size_t st = 0;
-    while (s[st] == ' ' || s[st] == '\t') st++;
-    if (st > 0) memmove(s, s + st, len - st + 1);
-}
-
-bool read_one_line(const char *path, ui::String *out) {
-    FILE *f = fopen(path, "r");
-    if (!f) return false;
-    char buf[256];
-    bool ok = (fgets(buf, sizeof(buf), f) != nullptr);
-    fclose(f);
-    if (!ok) return false;
-    trim_line(buf);
-    *out = buf;
-    return true;
-}
-
 bool send_unix_ctl_cmd(const char *sock_path, const char *cmd, ui::String *out) {
-    if (!sock_path || !sock_path[0] || !cmd || !cmd[0]) return false;
-    struct sockaddr_un un;
-    memset(&un, 0, sizeof(un));
-    if (strlen(sock_path) >= sizeof(un.sun_path)) return false;
-
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) return false;
-    un.sun_family = AF_UNIX;
-    snprintf(un.sun_path, sizeof(un.sun_path), "%s", sock_path);
-    if (connect(fd, reinterpret_cast<struct sockaddr *>(&un), sizeof(un)) < 0) {
-        close(fd);
-        return false;
-    }
-    size_t clen = strlen(cmd);
-    if (write(fd, cmd, clen) != static_cast<ssize_t>(clen)) {
-        close(fd);
-        return false;
-    }
-    if (out) out->clear();
-    char buf[512];
-    for (;;) {
-        struct pollfd p {
-            fd, POLLIN, 0
-        };
-        if (poll(&p, 1, 250) <= 0) break;
-        ssize_t n = read(fd, buf, sizeof(buf) - 1);
-        if (n <= 0) break;
-        buf[n] = '\0';
-        if (out) out->append(buf, static_cast<size_t>(n));
-    }
-    close(fd);
-    return true;
+    return unix_sock_exchange(sock_path, cmd, out, 250, true);
 }
 
 void parse_lease_file(const char *run_dir, NetIfaceInfo *info) {
@@ -95,19 +40,19 @@ void parse_lease_file(const char *run_dir, NetIfaceInfo *info) {
     char line[256];
     ui::String ip, prefix;
     while (fgets(line, sizeof(line), f)) {
-        trim_line(line);
-        if (strncmp(line, "ip=", 3) == 0) {
-            ip = line + 3;
-        } else if (strncmp(line, "prefix=", 7) == 0) {
-            prefix = line + 7;
-        } else if (strncmp(line, "server=", 7) == 0) {
-            info->lease_server = line + 7;
-        } else if (strncmp(line, "lease=", 6) == 0) {
-            info->lease_secs = static_cast<uint32_t>(strtoul(line + 6, nullptr, 10));
-        } else if (strncmp(line, "gateway=", 8) == 0 && info->gateway.empty()) {
-            info->gateway = line + 8;
-        } else if (strncmp(line, "dns=", 4) == 0 && info->dns.empty()) {
-            info->dns = line + 4;
+        char *p = trim_ascii_inplace(line);
+        if (strncmp(p, "ip=", 3) == 0) {
+            ip = p + 3;
+        } else if (strncmp(p, "prefix=", 7) == 0) {
+            prefix = p + 7;
+        } else if (strncmp(p, "server=", 7) == 0) {
+            info->lease_server = p + 7;
+        } else if (strncmp(p, "lease=", 6) == 0) {
+            info->lease_secs = static_cast<uint32_t>(strtoul(p + 6, nullptr, 10));
+        } else if (strncmp(p, "gateway=", 8) == 0 && info->gateway.empty()) {
+            info->gateway = p + 8;
+        } else if (strncmp(p, "dns=", 4) == 0 && info->dns.empty()) {
+            info->dns = p + 4;
         }
     }
     fclose(f);
@@ -130,21 +75,21 @@ void load_run_net_ifaces(const NetworkPaths &paths, ui::Vec<NetIfaceInfo> &iface
         info.name = ent->d_name;
         char line[256];
         while (fgets(line, sizeof(line), f)) {
-            trim_line(line);
-            if (strncmp(line, "iface=", 6) == 0 && line[6]) info.name = line + 6;
-            else if (strncmp(line, "type=", 5) == 0) {
-                info.type = line + 5;
-                info.is_loopback = (strcmp(line + 5, "loopback") == 0);
-            } else if (strncmp(line, "state=", 6) == 0) {
-                info.state = line + 6;
-                info.online = (strcmp(line + 6, "online") == 0);
-            } else if (strncmp(line, "link=", 5) == 0) info.admin_up = (strcmp(line + 5, "up") == 0);
-            else if (strncmp(line, "carrier=", 8) == 0) info.carrier = (strcmp(line + 8, "up") == 0);
-            else if (strncmp(line, "mtu=", 4) == 0) info.mtu = static_cast<uint32_t>(atoi(line + 4));
-            else if (strncmp(line, "mac=", 4) == 0) info.mac = line + 4;
-            else if (strncmp(line, "ip=", 3) == 0 && strcmp(line + 3, "-") != 0) info.ip_cidr = line + 3;
-            else if (strncmp(line, "gateway=", 8) == 0 && strcmp(line + 8, "-") != 0) info.gateway = line + 8;
-            else if (strncmp(line, "dns=", 4) == 0 && strcmp(line + 4, "-") != 0) info.dns = line + 4;
+            char *p = trim_ascii_inplace(line);
+            if (strncmp(p, "iface=", 6) == 0 && p[6]) info.name = p + 6;
+            else if (strncmp(p, "type=", 5) == 0) {
+                info.type = p + 5;
+                info.is_loopback = (strcmp(p + 5, "loopback") == 0);
+            } else if (strncmp(p, "state=", 6) == 0) {
+                info.state = p + 6;
+                info.online = (strcmp(p + 6, "online") == 0);
+            } else if (strncmp(p, "link=", 5) == 0) info.admin_up = (strcmp(p + 5, "up") == 0);
+            else if (strncmp(p, "carrier=", 8) == 0) info.carrier = (strcmp(p + 8, "up") == 0);
+            else if (strncmp(p, "mtu=", 4) == 0) info.mtu = static_cast<uint32_t>(atoi(p + 4));
+            else if (strncmp(p, "mac=", 4) == 0) info.mac = p + 4;
+            else if (strncmp(p, "ip=", 3) == 0 && strcmp(p + 3, "-") != 0) info.ip_cidr = p + 3;
+            else if (strncmp(p, "gateway=", 8) == 0 && strcmp(p + 8, "-") != 0) info.gateway = p + 8;
+            else if (strncmp(p, "dns=", 4) == 0 && strcmp(p + 4, "-") != 0) info.dns = p + 4;
         }
         fclose(f);
         parse_lease_file(paths.run_dir, &info);
@@ -166,10 +111,10 @@ void load_sysfs_net_fallback(const NetworkPaths &paths, ui::Vec<NetIfaceInfo> &i
         info.type = info.is_loopback ? "loopback" : "ethernet";
         ui::String base = ui::String::format("%s/%s", paths.sys_net_dir, ent->d_name);
         ui::String oper, car, mtu_s, mac_s;
-        read_one_line(ui::String::format("%s/operstate", base.c_str()).c_str(), &oper);
-        read_one_line(ui::String::format("%s/carrier", base.c_str()).c_str(), &car);
-        read_one_line(ui::String::format("%s/mtu", base.c_str()).c_str(), &mtu_s);
-        read_one_line(ui::String::format("%s/address", base.c_str()).c_str(), &mac_s);
+        read_first_line_trimmed(ui::String::format("%s/operstate", base.c_str()).c_str(), &oper);
+        read_first_line_trimmed(ui::String::format("%s/carrier", base.c_str()).c_str(), &car);
+        read_first_line_trimmed(ui::String::format("%s/mtu", base.c_str()).c_str(), &mtu_s);
+        read_first_line_trimmed(ui::String::format("%s/address", base.c_str()).c_str(), &mac_s);
         info.admin_up = (oper == "up" || oper == "unknown");
         info.carrier = (car == "1" || info.is_loopback);
         if (!mtu_s.empty()) info.mtu = static_cast<uint32_t>(atoi(mtu_s.c_str()));
@@ -188,14 +133,44 @@ void parse_resolv_conf(const char *path, ui::Vec<ui::String> &out) {
     if (!f) return;
     char line[256];
     while (fgets(line, sizeof(line), f)) {
-        trim_line(line);
-        if (line[0] == '\0' || line[0] == '#') continue;
+        char *p = trim_ascii_inplace(line);
+        if (p[0] == '\0' || p[0] == '#') continue;
         char ns[128];
-        if (sscanf(line, "nameserver %127s", ns) == 1) {
+        if (sscanf(p, "nameserver %127s", ns) == 1) {
             out.push_back(ui::String(ns));
         }
     }
     fclose(f);
+}
+
+bool parse_hosts_line(char *line, HostEntry *out) {
+    char *p = trim_ascii_inplace(line);
+    if (p[0] == '\0' || p[0] == '#') return false;
+    char *hash = strchr(p, '#');
+    if (hash) {
+        *hash = '\0';
+        p = trim_ascii_inplace(p);
+    }
+    char *sp = p;
+    while (*sp && !isspace(static_cast<unsigned char>(*sp))) sp++;
+    if (!*sp) return false;
+    *sp++ = '\0';
+    while (*sp && isspace(static_cast<unsigned char>(*sp))) sp++;
+    if (!*sp) return false;
+    if (out) {
+        out->ip = p;
+        /* Collapse whitespace runs in names so comparisons match normalized names. */
+        ui::String norm;
+        const char *q = sp;
+        while (*q) {
+            while (*q && isspace(static_cast<unsigned char>(*q))) q++;
+            if (!*q) break;
+            if (!norm.empty()) norm.push_back(' ');
+            while (*q && !isspace(static_cast<unsigned char>(*q))) norm.push_back(*q++);
+        }
+        out->names = ui::move(norm);
+    }
+    return true;
 }
 
 void parse_hosts_file(const char *path, ui::Vec<HostEntry> &out) {
@@ -203,23 +178,10 @@ void parse_hosts_file(const char *path, ui::Vec<HostEntry> &out) {
     if (!f) return;
     char line[512];
     while (fgets(line, sizeof(line), f)) {
-        trim_line(line);
-        if (line[0] == '\0' || line[0] == '#') continue;
-        char *hash = strchr(line, '#');
-        if (hash) {
-            *hash = '\0';
-            trim_line(line);
-        }
-        char *sp = line;
-        while (*sp && !isspace(static_cast<unsigned char>(*sp))) sp++;
-        if (!*sp) continue;
-        *sp++ = '\0';
-        while (*sp && isspace(static_cast<unsigned char>(*sp))) sp++;
-        if (!*sp) continue;
         HostEntry e;
-        e.ip = line;
-        e.names = sp;
-        out.push_back(ui::move(e));
+        if (parse_hosts_line(line, &e)) {
+            out.push_back(ui::move(e));
+        }
     }
     fclose(f);
 }
@@ -295,7 +257,7 @@ bool is_valid_hosts_token(const char *tok, size_t len) {
 
 bool normalize_hosts_names(const char *names, ui::String *out_clean, ui::String *out_err) {
     if (!names || !names[0]) {
-        if (out_err) *out_err = loc_str("IP and hostname are required", "IP y nombre requeridos");
+        if (out_err) *out_err = tr("settings.net.ip_and_hostname_are_required");
         return false;
     }
     ui::String clean;
@@ -308,8 +270,7 @@ bool normalize_hosts_names(const char *names, ui::String *out_clean, ui::String 
         }
         if (c == '\n' || c == '\r' || c == '#' || c < 0x20) {
             if (out_err) {
-                *out_err = loc_str("Invalid characters in hostname",
-                                   "Caracteres inválidos en el nombre de host");
+                *out_err = tr("settings.net.invalid_characters_in_hostname");
             }
             return false;
         }
@@ -318,8 +279,7 @@ bool normalize_hosts_names(const char *names, ui::String *out_clean, ui::String 
             unsigned char tc = static_cast<unsigned char>(names[i]);
             if (tc == '\n' || tc == '\r' || tc == '#' || tc < 0x20) {
                 if (out_err) {
-                    *out_err = loc_str("Invalid characters in hostname",
-                                       "Caracteres inválidos en el nombre de host");
+                    *out_err = tr("settings.net.invalid_characters_in_hostname");
                 }
                 return false;
             }
@@ -328,7 +288,7 @@ bool normalize_hosts_names(const char *names, ui::String *out_clean, ui::String 
         size_t tlen = i - start;
         if (!is_valid_hosts_token(names + start, tlen)) {
             if (out_err) {
-                *out_err = loc_str("Invalid hostname format", "Formato de nombre de host inválido");
+                *out_err = tr("settings.net.invalid_hostname_format");
             }
             return false;
         }
@@ -336,13 +296,13 @@ bool normalize_hosts_names(const char *names, ui::String *out_clean, ui::String 
         clean.append(names + start, tlen);
         if (clean.size() > 253) {
             if (out_err) {
-                *out_err = loc_str("Hostname list too long", "Lista de nombres demasiado larga");
+                *out_err = tr("settings.net.hostname_list_too_long");
             }
             return false;
         }
     }
     if (clean.empty()) {
-        if (out_err) *out_err = loc_str("IP and hostname are required", "IP y nombre requeridos");
+        if (out_err) *out_err = tr("settings.net.ip_and_hostname_are_required");
         return false;
     }
     if (out_clean) *out_clean = ui::move(clean);
@@ -351,13 +311,13 @@ bool normalize_hosts_names(const char *names, ui::String *out_clean, ui::String 
 
 bool is_valid_diag_target(const char *target, ui::String *err_out) {
     if (!target || !target[0]) {
-        if (err_out) *err_out = loc_str("Enter a host or IP target", "Ingresá un host o IP");
+        if (err_out) *err_out = tr("settings.net.enter_a_host_or_ip_target");
         return false;
     }
     for (size_t i = 0; target[i]; i++) {
         unsigned char c = static_cast<unsigned char>(target[i]);
         if (!(isalnum(c) || c == '.' || c == '-' || c == ':')) {
-            if (err_out) *err_out = loc_str("Invalid target characters", "Caracteres inválidos");
+            if (err_out) *err_out = tr("settings.net.invalid_target_characters");
             return false;
         }
     }
@@ -427,7 +387,7 @@ void finish_async_diag(AsyncNetworkDiagTask *task, bool timed_out) {
     ui::String out = ui::move(task->output);
     task->output.clear();
     if (timed_out && out.empty()) {
-        out = loc_str("Diagnostic timed out", "Tiempo agotado en el diagnóstico");
+        out = tr("settings.net.diagnostic_timed_out");
     } else if (!ok && out.empty() && task->kind == DiagnosticKind::Ping) {
         out = "Ping failed or unavailable";
     }
@@ -507,8 +467,7 @@ bool send_net_control(const char *cmd, const char *iface, const ConfigStore *cfg
     }
     if (!live_exec || (cfg && cfg->is_sandboxed())) {
         if (out_msg) {
-            *out_msg = loc_str("Interface control disabled in host sandbox mode",
-                               "El control de red está deshabilitado en modo sandbox");
+            *out_msg = tr("settings.net.interface_control_disabled_in_host_s");
         }
         return false;
     }
@@ -516,8 +475,7 @@ bool send_net_control(const char *cmd, const char *iface, const ConfigStore *cfg
     ui::String resp;
     if (!send_unix_ctl_cmd(paths.ctl_sock, req.c_str(), &resp)) {
         if (out_msg) {
-            *out_msg = loc_str("Cannot reach /run/net/ctl (netd inactive)",
-                               "No se pudo conectar a /run/net/ctl (netd inactivo)");
+            *out_msg = tr("settings.net.cannot_reach_run_net_ctl_netd_inacti");
         }
         return false;
     }
@@ -528,13 +486,13 @@ bool send_net_control(const char *cmd, const char *iface, const ConfigStore *cfg
 bool add_hosts_entry(const char *ip, const char *names, ConfigStore *cfg,
                      const NetworkPaths &paths, ui::String *out_err) {
     if (!ip || !ip[0] || !names || !names[0]) {
-        if (out_err) *out_err = loc_str("IP and hostname are required", "IP y nombre requeridos");
+        if (out_err) *out_err = tr("settings.net.ip_and_hostname_are_required");
         return false;
     }
     struct in_addr a4;
     struct in6_addr a6;
     if (inet_pton(AF_INET, ip, &a4) != 1 && inet_pton(AF_INET6, ip, &a6) != 1) {
-        if (out_err) *out_err = loc_str("Invalid IP address", "Dirección IP inválida");
+        if (out_err) *out_err = tr("settings.net.invalid_ip_address");
         return false;
     }
     ui::String clean_names;
@@ -561,8 +519,61 @@ bool add_hosts_entry(const char *ip, const char *names, ConfigStore *cfg,
 
     if (!ConfigStore::write_file_atomic(target.c_str(), body.c_str(), body.size())) {
         if (out_err) {
-            *out_err = ui::String::format("%s (%s)", loc_str("Failed to write hosts", "Error al guardar hosts"),
-                                          strerror(errno));
+            *out_err = format_priv_error(
+                tr("settings.net.failed_to_write_hosts"), errno);
+        }
+        return false;
+    }
+    return true;
+}
+
+bool remove_hosts_entry(const char *ip, const char *names, ConfigStore *cfg,
+                        const NetworkPaths &paths, ui::String *out_err) {
+    if (!ip || !ip[0] || !names || !names[0]) {
+        if (out_err) *out_err = tr("settings.net.invalid_hosts_entry");
+        return false;
+    }
+    ui::String target = cfg ? cfg->resolve_system_path(paths.hosts_path)
+                            : ui::String(paths.hosts_path);
+    FILE *f = fopen(target.c_str(), "r");
+    if (!f && cfg && cfg->is_sandboxed()) {
+        f = fopen(paths.hosts_path, "r");
+    }
+    if (!f) {
+        if (out_err) {
+            *out_err = format_priv_error(
+                tr("settings.net.failed_to_read_hosts"), errno);
+        }
+        return false;
+    }
+
+    ui::String body;
+    ui::String raw_line;
+    bool removed = false;
+    while (read_line_dynamic(f, &raw_line)) {
+        if (!removed) {
+            ui::String copy(raw_line);
+            HostEntry e;
+            if (parse_hosts_line(const_cast<char *>(copy.c_str()), &e) &&
+                e.ip == ip && e.names == names) {
+                removed = true;
+                continue;
+            }
+        }
+        body.append(raw_line);
+        if (!raw_line.empty() && raw_line[raw_line.size() - 1] != '\n') {
+            body.push_back('\n');
+        }
+    }
+    fclose(f);
+    if (!removed) {
+        if (out_err) *out_err = tr("settings.net.hosts_entry_not_found");
+        return false;
+    }
+    if (!ConfigStore::write_file_atomic(target.c_str(), body.c_str(), body.size())) {
+        if (out_err) {
+            *out_err = format_priv_error(
+                tr("settings.net.failed_to_write_hosts"), errno);
         }
         return false;
     }
@@ -571,22 +582,104 @@ bool add_hosts_entry(const char *ip, const char *names, ConfigStore *cfg,
 
 bool save_resolv_nameservers(const ui::Vec<ui::String> &servers, ConfigStore *cfg,
                              const NetworkPaths &paths, ui::String *out_err) {
-    ui::String body("# Generated by Brisa Settings\n");
+    if (servers.empty()) {
+        if (out_err) {
+            *out_err = tr("settings.net.enter_at_least_one_dns_address");
+        }
+        return false;
+    }
+    ui::String body("# Generated by Brisa Settings (manual DNS)\n");
+    ui::String joined;
     for (size_t i = 0; i < servers.size(); i++) {
         struct in_addr a4;
-        if (inet_pton(AF_INET, servers[i].c_str(), &a4) != 1) {
-            if (out_err) *out_err = loc_str("Invalid DNS IPv4 address", "DNS IPv4 inválido");
+        struct in6_addr a6;
+        if (inet_pton(AF_INET, servers[i].c_str(), &a4) != 1 &&
+            inet_pton(AF_INET6, servers[i].c_str(), &a6) != 1) {
+            if (out_err) {
+                *out_err = tr("settings.net.invalid_dns_ipv4_ipv6_address");
+            }
             return false;
         }
         body.append(ui::String::format("nameserver %s\n", servers[i].c_str()).c_str());
+        if (!joined.empty()) joined.push_back(',');
+        joined.append(servers[i]);
     }
     ui::String target = cfg ? cfg->resolve_system_path(paths.resolv_path)
                             : ui::String(paths.resolv_path);
     if (!ConfigStore::write_file_atomic(target.c_str(), body.c_str(), body.size())) {
-        if (out_err) *out_err = loc_str("Failed to save resolv.conf", "No se pudo guardar resolv.conf");
+        if (out_err) {
+            *out_err = format_priv_error(
+                tr("settings.net.failed_to_save_resolv_conf"), errno);
+        }
         return false;
     }
+    if (cfg) {
+        cfg->set_string("net.dns_mode", "manual");
+        cfg->set_string("net.dns_servers", joined.c_str());
+        cfg->save();
+    }
     return true;
+}
+
+bool restore_dhcp_dns(ConfigStore *cfg, const NetworkPaths &paths, ui::String *out_err) {
+    ui::String target = cfg ? cfg->resolve_system_path(paths.resolv_path)
+                            : ui::String(paths.resolv_path);
+    if (cfg && cfg->is_sandboxed()) {
+        unlink(target.c_str());
+        if (paths.run_resolv_path && paths.run_resolv_path[0]) {
+            ui::Vec<ui::String> run_ns;
+            parse_resolv_conf(paths.run_resolv_path, run_ns);
+            if (!run_ns.empty()) {
+                ui::String body("# Restored from DHCP\n");
+                for (size_t i = 0; i < run_ns.size(); i++) {
+                    body.append(ui::String::format("nameserver %s\n", run_ns[i].c_str()).c_str());
+                }
+                ConfigStore::write_file_atomic(target.c_str(), body.c_str(), body.size());
+            }
+        }
+    } else {
+        const char *run_target = (paths.run_resolv_path && paths.run_resolv_path[0])
+                                     ? paths.run_resolv_path
+                                     : "/run/resolv.conf";
+        if (!ConfigStore::ensure_parent_dirs(target.c_str())) {
+            if (out_err) {
+                *out_err = format_priv_error(
+                    tr("settings.net.failed_to_restore_dhcp_dns"), errno);
+            }
+            return false;
+        }
+        ui::String tmp_link = ui::String::format("%s.tmp.%d", target.c_str(), static_cast<int>(getpid()));
+        unlink(tmp_link.c_str());
+        if (symlink(run_target, tmp_link.c_str()) != 0 ||
+            rename(tmp_link.c_str(), target.c_str()) != 0) {
+            int err = errno;
+            unlink(tmp_link.c_str());
+            if (out_err) {
+                *out_err = format_priv_error(
+                    tr("settings.net.failed_to_restore_dhcp_dns"), err);
+            }
+            return false;
+        }
+    }
+    if (cfg) {
+        cfg->set_string("net.dns_mode", "dhcp");
+        cfg->remove_key("net.dns_servers");
+        cfg->save();
+    }
+    return true;
+}
+
+bool is_manual_dns_active(const ConfigStore *cfg, const NetworkPaths &paths) {
+    if (cfg && cfg->get_string("net.dns_mode", "") == "manual") {
+        return true;
+    }
+    ui::String target = cfg ? cfg->resolve_system_path(paths.resolv_path)
+                            : ui::String(paths.resolv_path);
+    struct stat st {};
+    if (lstat(target.c_str(), &st) == 0 && !S_ISLNK(st.st_mode)) {
+        return true;
+    }
+    return false;
 }
 
 bool run_firewall_action(const char *action, const ConfigStore *cfg, const NetworkPaths &paths,
@@ -594,8 +687,7 @@ bool run_firewall_action(const char *action, const ConfigStore *cfg, const Netwo
     if (!action || !action[0]) return false;
     if (strcmp(action, "status") != 0 && (!live_exec || (cfg && cfg->is_sandboxed()))) {
         if (out_text) {
-            *out_text = loc_str("Firewall changes disabled in host sandbox mode",
-                                "Los cambios de firewall están deshabilitados en modo sandbox");
+            *out_text = tr("settings.net.firewall_changes_disabled_in_host_sa");
         }
         return false;
     }
@@ -604,8 +696,7 @@ bool run_firewall_action(const char *action, const ConfigStore *cfg, const Netwo
     bool ok = run_tool_capture(paths.fwctl_bin, argv, &cap, 2500);
     if (out_text) {
         if (cap.empty() && !ok) {
-            *out_text = loc_str("fwctl unavailable in current runtime",
-                                "fwctl no está disponible en este entorno");
+            *out_text = tr("settings.net.fwctl_unavailable_in_current_runtime");
         } else {
             *out_text = ui::move(cap);
         }

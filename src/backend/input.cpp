@@ -1,6 +1,7 @@
 #include "backend/input.hpp"
 
 #include "backend/display.hpp"
+#include "backend/util.hpp"
 #include "i18n_local.hpp"
 
 #include <dirent.h>
@@ -16,24 +17,6 @@
 namespace settings {
 
 namespace {
-
-bool read_line_trimmed(const char *path, ui::String *out) {
-    FILE *f = fopen(path, "r");
-    if (!f) return false;
-    char buf[512];
-    bool ok = (fgets(buf, sizeof(buf), f) != nullptr);
-    fclose(f);
-    if (!ok) return false;
-    size_t len = strlen(buf);
-    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r' || buf[len - 1] == ' ' ||
-                       buf[len - 1] == '\t')) {
-        buf[--len] = '\0';
-    }
-    char *p = buf;
-    while (*p == ' ' || *p == '\t') p++;
-    *out = p;
-    return true;
-}
 
 /* Checks if bit `bit` is set in Linux sysfs space-separated hex bitmask (lowest word is last). */
 bool sysfs_bit_set(const char *hex_words, int bit) {
@@ -95,21 +78,20 @@ bool valid_keymap_name(const char *s) {
 ui::Vec<ui::String> scan_keymaps(const InputPaths &paths) {
     ui::Vec<ui::String> out;
     scan_keymaps_dir(paths.keymaps_dir, out);
-    if (out.empty() && paths.fallback_keymaps_dir && paths.fallback_keymaps_dir[0]) {
-        scan_keymaps_dir(paths.fallback_keymaps_dir, out);
+    if (out.empty()) {
+        if (paths.fallback_keymaps_dir && paths.fallback_keymaps_dir[0]) {
+            scan_keymaps_dir(paths.fallback_keymaps_dir, out);
+        } else {
+            ui::String fb = resolve_os_share_dir("keymaps");
+            if (!fb.empty()) scan_keymaps_dir(fb.c_str(), out);
+        }
     }
     if (out.empty()) {
         out.push_back(ui::String("us"));
     }
-    for (size_t i = 1; i < out.size(); i++) {
-        ui::String k = ui::move(out[i]);
-        size_t j = i;
-        while (j > 0 && strcmp(out[j - 1].c_str(), k.c_str()) > 0) {
-            out[j] = ui::move(out[j - 1]);
-            j--;
-        }
-        out[j] = ui::move(k);
-    }
+    insertion_sort(out, [](const ui::String &a, const ui::String &b) {
+        return strcmp(a.c_str(), b.c_str());
+    });
     return out;
 }
 
@@ -117,8 +99,8 @@ InputSettingsState load_input_state(const ConfigStore *cfg, const InputPaths &pa
     InputSettingsState s;
     ui::String target = cfg ? cfg->resolve_system_path(paths.keymap_conf)
                             : ui::String(paths.keymap_conf ? paths.keymap_conf : "/etc/keymap");
-    if (!read_line_trimmed(target.c_str(), &s.active_keymap) && cfg && cfg->is_sandboxed()) {
-        read_line_trimmed(paths.keymap_conf, &s.active_keymap);
+    if (!read_first_line_trimmed(target.c_str(), &s.active_keymap) && cfg && cfg->is_sandboxed()) {
+        read_first_line_trimmed(paths.keymap_conf, &s.active_keymap);
     }
     if (s.active_keymap.empty() && cfg) {
         s.active_keymap = cfg->get_string("input.keymap", "us");
@@ -135,7 +117,7 @@ InputSettingsState load_input_state(const ConfigStore *cfg, const InputPaths &pa
 bool apply_keymap_and_repeat(const InputSettingsState &state, ConfigStore *cfg,
                              const InputPaths &paths, bool live_exec, ui::String *out_err) {
     if (!valid_keymap_name(state.active_keymap.c_str())) {
-        if (out_err) *out_err = loc_str("Invalid keymap name", "Nombre de mapa de teclado inválido");
+        if (out_err) *out_err = tr("settings.input.invalid_keymap_name");
         return false;
     }
     int32_t rate = ui::clamp(state.repeat_rate_cps, 10, 60);
@@ -146,10 +128,8 @@ bool apply_keymap_and_repeat(const InputSettingsState &state, ConfigStore *cfg,
     ui::String body = ui::String::format("%s\n", state.active_keymap.c_str());
     if (!ConfigStore::write_file_atomic(kpath.c_str(), body.c_str(), body.size())) {
         if (out_err) {
-            *out_err = ui::String::format("%s (%s)",
-                                          loc_str("Failed to write /etc/keymap",
-                                                  "No se pudo guardar /etc/keymap"),
-                                          strerror(errno));
+            *out_err = format_priv_error(
+                tr("settings.input.failed_to_write_etc_keymap"), errno);
         }
         return false;
     }
@@ -198,11 +178,11 @@ ui::Vec<InputDeviceInfo> collect_input_devices(const InputPaths &paths) {
         if (strncmp(ent->d_name, "event", 5) != 0) continue;
         ui::String dev_dir = ui::String::format("%s/%s/device", paths.sys_input_dir, ent->d_name);
         ui::String name, ev_hex, key_hex, rel_hex, abs_hex;
-        read_line_trimmed(ui::String::format("%s/name", dev_dir.c_str()).c_str(), &name);
-        read_line_trimmed(ui::String::format("%s/capabilities/ev", dev_dir.c_str()).c_str(), &ev_hex);
-        read_line_trimmed(ui::String::format("%s/capabilities/key", dev_dir.c_str()).c_str(), &key_hex);
-        read_line_trimmed(ui::String::format("%s/capabilities/rel", dev_dir.c_str()).c_str(), &rel_hex);
-        read_line_trimmed(ui::String::format("%s/capabilities/abs", dev_dir.c_str()).c_str(), &abs_hex);
+        read_first_line_trimmed(ui::String::format("%s/name", dev_dir.c_str()).c_str(), &name);
+        read_first_line_trimmed(ui::String::format("%s/capabilities/ev", dev_dir.c_str()).c_str(), &ev_hex);
+        read_first_line_trimmed(ui::String::format("%s/capabilities/key", dev_dir.c_str()).c_str(), &key_hex);
+        read_first_line_trimmed(ui::String::format("%s/capabilities/rel", dev_dir.c_str()).c_str(), &rel_hex);
+        read_first_line_trimmed(ui::String::format("%s/capabilities/abs", dev_dir.c_str()).c_str(), &abs_hex);
 
         InputDeviceInfo info;
         info.event_node = ent->d_name;
@@ -228,31 +208,25 @@ ui::Vec<InputDeviceInfo> collect_input_devices(const InputPaths &paths) {
     }
     closedir(d);
 
-    for (size_t i = 1; i < out.size(); i++) {
-        InputDeviceInfo key = ui::move(out[i]);
-        size_t j = i;
-        while (j > 0 && strcmp(out[j - 1].event_node.c_str(), key.event_node.c_str()) > 0) {
-            out[j] = ui::move(out[j - 1]);
-            j--;
-        }
-        out[j] = ui::move(key);
-    }
+    insertion_sort(out, [](const InputDeviceInfo &a, const InputDeviceInfo &b) {
+        return strcmp(a.event_node.c_str(), b.event_node.c_str());
+    });
     return out;
 }
 
 const char *input_device_kind_label(InputDeviceKind k) {
     switch (k) {
     case InputDeviceKind::Keyboard:
-        return loc_str("Keyboard", "Teclado");
+        return tr("settings.input.keyboard");
     case InputDeviceKind::Mouse:
-        return loc_str("Mouse", "Ratón");
+        return tr("settings.input.mouse");
     case InputDeviceKind::Touchpad:
-        return loc_str("Touchpad", "Panel táctil");
+        return tr("settings.input.touchpad");
     case InputDeviceKind::Touchscreen:
-        return loc_str("Touchscreen", "Pantalla táctil");
+        return tr("settings.input.touchscreen");
     case InputDeviceKind::Other:
     default:
-        return loc_str("Device", "Dispositivo");
+        return tr("settings.input.device");
     }
 }
 

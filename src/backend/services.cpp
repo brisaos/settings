@@ -1,5 +1,7 @@
 #include "backend/services.hpp"
 
+#include "backend/util.hpp"
+
 #include <dirent.h>
 #include <errno.h>
 #include <signal.h>
@@ -11,22 +13,6 @@
 namespace settings {
 
 namespace {
-
-void trim_ascii_inplace(char *s) {
-    if (!s) return;
-    size_t len = strlen(s);
-    size_t start = 0;
-    while (start < len && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n')) {
-        start++;
-    }
-    if (start > 0) {
-        memmove(s, s + start, len - start + 1);
-        len -= start;
-    }
-    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) {
-        s[--len] = '\0';
-    }
-}
 
 bool ends_with(const char *s, const char *suffix) {
     if (!s || !suffix) return false;
@@ -138,15 +124,9 @@ ServiceSummary collect_services(const ServicePaths &paths, bool verify_pid) {
     closedir(d);
 
     /* Sort alphabetically by unit name so order is deterministic across filesystems. */
-    for (size_t i = 1; i < sum.entries.size(); i++) {
-        ServiceEntry key = ui::move(sum.entries[i]);
-        size_t j = i;
-        while (j > 0 && strcmp(sum.entries[j - 1].name.c_str(), key.name.c_str()) > 0) {
-            sum.entries[j] = ui::move(sum.entries[j - 1]);
-            j--;
-        }
-        sum.entries[j] = ui::move(key);
-    }
+    insertion_sort(sum.entries, [](const ServiceEntry &a, const ServiceEntry &b) {
+        return strcmp(a.name.c_str(), b.name.c_str());
+    });
     return sum;
 }
 

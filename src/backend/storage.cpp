@@ -4,6 +4,7 @@
 
 #include "backend/storage.hpp"
 
+#include "backend/util.hpp"
 #include "i18n_local.hpp"
 
 #include <dirent.h>
@@ -212,15 +213,13 @@ bool eject_removable_mount(const char *mountpoint, const ConfigStore *cfg,
     const char *media_dir = (paths.media_dir && paths.media_dir[0]) ? paths.media_dir : "/media";
     if (!mountpoint || !is_strictly_under_dir(mountpoint, media_dir)) {
         if (out_err) {
-            *out_err = loc_str("Only removable USB mounts under /media can be ejected",
-                               "Solo se pueden expulsar unidades USB en /media");
+            *out_err = tr("settings.storage.only_removable_usb_mounts_under_medi");
         }
         return false;
     }
     if (!live_exec || (cfg && cfg->is_sandboxed())) {
         if (out_err) {
-            *out_err = loc_str("Drive eject is disabled in host sandbox mode",
-                               "La expulsión está deshabilitada en modo sandbox");
+            *out_err = tr("settings.storage.drive_eject_is_disabled_in_host_sand");
         }
         return false;
     }
@@ -234,11 +233,8 @@ bool eject_removable_mount(const char *mountpoint, const ConfigStore *cfg,
     if (umount2(mountpoint, 0) != 0) {
         if (out_err) {
             *out_err = (errno == EBUSY)
-                           ? loc_str("Drive is busy (close open files and try again)",
-                                     "La unidad está en uso (cerrá los archivos abiertos)")
-                           : ui::String::format("%s: %s",
-                                                loc_str("Eject failed", "Error al expulsar"),
-                                                strerror(errno));
+                           ? tr("settings.storage.drive_is_busy_close_open_files_and_t")
+                           : format_priv_error(tr("settings.storage.eject_failed"), errno);
         }
         return false;
     }

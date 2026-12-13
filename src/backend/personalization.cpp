@@ -1,5 +1,6 @@
 #include "backend/personalization.hpp"
 
+#include "backend/util.hpp"
 #include "i18n_local.hpp"
 
 #include <ctype.h>
@@ -97,15 +98,9 @@ void scan_dir_into(const char *dir_path, ui::Vec<WallpaperEntry> &out) {
     }
     closedir(d);
 
-    for (size_t i = 1; i < found.size(); i++) {
-        WallpaperEntry key = ui::move(found[i]);
-        size_t j = i;
-        while (j > 0 && strcmp(found[j - 1].name.c_str(), key.name.c_str()) > 0) {
-            found[j] = ui::move(found[j - 1]);
-            j--;
-        }
-        found[j] = ui::move(key);
-    }
+    insertion_sort(found, [](const WallpaperEntry &a, const WallpaperEntry &b) {
+        return strcmp(a.name.c_str(), b.name.c_str());
+    });
     for (size_t i = 0; i < found.size(); i++) {
         out.push_back(ui::move(found[i]));
     }
@@ -172,16 +167,16 @@ const char *wallpaper_mode_key(WallpaperMode m) {
 const char *wallpaper_mode_label(WallpaperMode m) {
     switch (m) {
     case WallpaperMode::Fit:
-        return loc_str("Fit", "Ajustar");
+        return tr("settings.pers.fit");
     case WallpaperMode::Stretch:
-        return loc_str("Stretch", "Estirar");
+        return tr("settings.pers.stretch");
     case WallpaperMode::Center:
-        return loc_str("Center", "Centrar");
+        return tr("settings.pers.center");
     case WallpaperMode::Solid:
-        return loc_str("Solid color", "Color sólido");
+        return tr("settings.pers.solid_color");
     case WallpaperMode::Fill:
     default:
-        return loc_str("Fill", "Rellenar");
+        return tr("settings.pers.fill");
     }
 }
 
@@ -189,15 +184,20 @@ ui::Vec<WallpaperEntry> scan_wallpapers(const PersonalizationPaths &paths) {
     ui::Vec<WallpaperEntry> list;
     WallpaperEntry def;
     def.id = "theme-default";
-    def.name = loc_str("Brisa Bloom (Theme Default)", "Brisa Bloom (Por defecto)");
+    def.name = tr("settings.pers.brisa_bloom_theme_default");
     def.path = "";
     def.is_builtin = true;
     def.is_svg = true;
     list.push_back(ui::move(def));
 
     scan_dir_into(paths.primary_dir, list);
-    if (list.size() <= 1 && paths.fallback_dir && paths.fallback_dir[0]) {
-        scan_dir_into(paths.fallback_dir, list);
+    if (list.size() <= 1) {
+        if (paths.fallback_dir && paths.fallback_dir[0]) {
+            scan_dir_into(paths.fallback_dir, list);
+        } else {
+            ui::String fb = resolve_os_share_dir("wallpapers");
+            if (!fb.empty()) scan_dir_into(fb.c_str(), list);
+        }
     }
     return list;
 }

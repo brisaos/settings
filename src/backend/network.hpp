@@ -71,12 +71,18 @@ bool send_net_control(const char *cmd, const char *iface, const ConfigStore *cfg
                       const NetworkPaths &paths = NetworkPaths(), bool live_exec = true,
                       ui::String *out_msg = nullptr);
 
-/* Appends/saves an /etc/hosts entry or updates /etc/resolv.conf nameservers (sandbox-aware). */
+/* Appends/removes /etc/hosts entries or updates /etc/resolv.conf nameservers (sandbox-aware). */
 bool add_hosts_entry(const char *ip, const char *names, ConfigStore *cfg = nullptr,
                      const NetworkPaths &paths = NetworkPaths(), ui::String *out_err = nullptr);
+bool remove_hosts_entry(const char *ip, const char *names, ConfigStore *cfg = nullptr,
+                        const NetworkPaths &paths = NetworkPaths(), ui::String *out_err = nullptr);
 bool save_resolv_nameservers(const ui::Vec<ui::String> &servers, ConfigStore *cfg = nullptr,
                              const NetworkPaths &paths = NetworkPaths(),
                              ui::String *out_err = nullptr);
+bool restore_dhcp_dns(ConfigStore *cfg = nullptr, const NetworkPaths &paths = NetworkPaths(),
+                      ui::String *out_err = nullptr);
+bool is_manual_dns_active(const ConfigStore *cfg = nullptr,
+                          const NetworkPaths &paths = NetworkPaths());
 
 /* Runs fwctl status|apply|flush (apply/flush disabled safely when sandboxed). */
 bool run_firewall_action(const char *action, const ConfigStore *cfg = nullptr,

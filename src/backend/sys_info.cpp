@@ -4,6 +4,7 @@
 
 #include "backend/sys_info.hpp"
 
+#include "backend/util.hpp"
 #include "i18n_local.hpp"
 
 #include <dirent.h>
@@ -270,22 +271,20 @@ SysInfoSnapshot collect_sys_info(const ConfigStore *cfg, const SysInfoPaths &pat
 bool validate_hostname(const char *hostname, ui::String *out_err) {
     if (!hostname || !hostname[0]) {
         if (out_err) {
-            *out_err = loc_str("Hostname cannot be empty", "El nombre de equipo no puede estar vacío");
+            *out_err = tr("settings.sys.hostname_cannot_be_empty");
         }
         return false;
     }
     size_t len = strlen(hostname);
     if (len > 63) {
         if (out_err) {
-            *out_err = loc_str("Hostname must be 63 characters or fewer",
-                               "El nombre debe tener como máximo 63 caracteres");
+            *out_err = tr("settings.sys.hostname_must_be_63_characters_or_fe");
         }
         return false;
     }
     if (hostname[0] == '-' || hostname[len - 1] == '-') {
         if (out_err) {
-            *out_err = loc_str("Hostname cannot start or end with a hyphen",
-                               "El nombre no puede empezar ni terminar con guion");
+            *out_err = tr("settings.sys.hostname_cannot_start_or_end_with_a");
         }
         return false;
     }
@@ -295,8 +294,7 @@ bool validate_hostname(const char *hostname, ui::String *out_err) {
                   (c >= '0' && c <= '9') || c == '-';
         if (!ok) {
             if (out_err) {
-                *out_err = loc_str("Only letters, numbers, and '-' are allowed",
-                                   "Solo se permiten letras, números y '-'");
+                *out_err = tr("settings.sys.only_letters_numbers_and_are_allowed");
             }
             return false;
         }
@@ -313,10 +311,9 @@ bool apply_hostname(const char *hostname, ConfigStore *cfg, const SysInfoPaths &
     ui::String body = ui::String::format("%s\n", hostname);
     if (!ConfigStore::write_file_atomic(target.c_str(), body.c_str(), body.size())) {
         if (out_err) {
-            *out_err = ui::String::format("%s (%s)",
-                                          loc_str("Failed to write hostname",
-                                                  "No se pudo guardar el nombre de equipo"),
-                                          strerror(errno));
+            *out_err = format_priv_error(
+                tr("settings.sys.failed_to_write_hostname"),
+                errno);
         }
         return false;
     }
@@ -324,10 +321,9 @@ bool apply_hostname(const char *hostname, ConfigStore *cfg, const SysInfoPaths &
     if (!cfg || !cfg->is_sandboxed()) {
         if (sethostname(hostname, strlen(hostname)) != 0) {
             if (out_err) {
-                *out_err = ui::String::format("%s (%s)",
-                                              loc_str("Saved /etc/hostname but sethostname failed",
-                                                      "Guardado en archivo, falló sethostname"),
-                                              strerror(errno));
+                *out_err = format_priv_error(
+                    tr("settings.sys.saved_etc_hostname_but_sethostname_f"),
+                    errno);
             }
             return false;
         }
@@ -339,18 +335,15 @@ bool request_power_action(PowerAction action, const ConfigStore *cfg, bool live_
                           ui::String *out_err) {
     if (!live_exec || (cfg && cfg->is_sandboxed())) {
         if (out_err) {
-            *out_err = loc_str("Power actions are disabled in host sandbox mode",
-                               "Las acciones de energía están deshabilitadas en modo sandbox");
+            *out_err = tr("settings.sys.power_actions_are_disabled_in_host_s");
         }
         return false;
     }
     int sig = (action == PowerAction::Reboot) ? SIGUSR2 : SIGTERM;
     if (kill(1, sig) != 0) {
         if (out_err) {
-            *out_err = ui::String::format("%s: %s",
-                                          loc_str("Failed to signal init",
-                                                  "Error al enviar señal a init"),
-                                          strerror(errno));
+            *out_err = format_priv_error(
+                tr("settings.sys.failed_to_signal_init"), errno);
         }
         return false;
     }
@@ -375,19 +368,16 @@ ui::String format_kib_human(uint64_t kib) {
 }
 
 ui::String format_uptime_human(uint64_t seconds, bool spanish) {
+    (void)spanish;
     uint64_t days = seconds / 86400ULL;
     uint64_t hours = (seconds % 86400ULL) / 3600ULL;
     uint64_t mins = (seconds % 3600ULL) / 60ULL;
     uint64_t secs = seconds % 60ULL;
     if (days > 0) {
-        return spanish ? ui::String::format("%llud %lluh %llum",
-                                            static_cast<unsigned long long>(days),
-                                            static_cast<unsigned long long>(hours),
-                                            static_cast<unsigned long long>(mins))
-                       : ui::String::format("%llud %lluh %llum",
-                                            static_cast<unsigned long long>(days),
-                                            static_cast<unsigned long long>(hours),
-                                            static_cast<unsigned long long>(mins));
+        return ui::String::format("%llud %lluh %llum",
+                                  static_cast<unsigned long long>(days),
+                                  static_cast<unsigned long long>(hours),
+                                  static_cast<unsigned long long>(mins));
     }
     if (hours > 0) {
         return ui::String::format("%lluh %llum", static_cast<unsigned long long>(hours),
@@ -403,14 +393,17 @@ ui::String format_uptime_human(uint64_t seconds, bool spanish) {
 ui::String format_specs_summary(const SysInfoSnapshot &s, bool spanish) {
     ui::String ram = format_kib_human(s.mem_total_kb);
     ui::String up = format_uptime_human(s.uptime_seconds, spanish);
+    const char *lbl_host = spanish ? "Equipo" : tr_or("settings.specs.host", "Host");
+    const char *lbl_boot = spanish ? "Arranque" : tr_or("settings.specs.boot", "Boot");
+    const char *lbl_up = spanish ? "Actividad" : tr_or("settings.specs.uptime", "Uptime");
     ui::String out = ui::String::format(
         "%s %s\n%s: %s\nKernel: %s %s (%s)\nCPU: %s (%d cores)\nRAM: %s\n%s: %s\n%s: %s",
         s.os_name.c_str(), s.os_version.c_str(),
-        spanish ? "Equipo" : "Host", s.hostname.c_str(),
+        lbl_host, s.hostname.c_str(),
         s.kernel_name.c_str(), s.kernel_release.c_str(), s.arch.c_str(),
         s.cpu_model.c_str(), s.cpu_cores, ram.c_str(),
-        spanish ? "Arranque" : "Boot", s.uefi_boot ? "UEFI" : "BIOS",
-        spanish ? "Actividad" : "Uptime", up.c_str());
+        lbl_boot, s.uefi_boot ? "UEFI" : "BIOS",
+        lbl_up, up.c_str());
     if (s.zram_present) {
         out.append(ui::String::format("\nzram: %s (%s -> %s)",
                                       format_bytes_human(s.zram_disk_bytes).c_str(),

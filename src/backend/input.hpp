@@ -32,7 +32,7 @@ struct KernelModuleInfo {
 struct InputPaths {
     const char *sys_input_dir = "/sys/class/input";
     const char *keymaps_dir = "/usr/share/keymaps";
-    const char *fallback_keymaps_dir = "../../os/share/keymaps";
+    const char *fallback_keymaps_dir = ""; /* Empty resolves via BRISA_OS_DIR/exe dir. */
     const char *keymap_conf = "/etc/keymap";
     const char *loadkeys_bin = "/bin/loadkeys";
     const char *proc_modules_path = "/proc/modules";

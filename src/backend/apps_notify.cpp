@@ -1,33 +1,19 @@
 #include "backend/apps_notify.hpp"
 
+#include "backend/util.hpp"
 #include "i18n_local.hpp"
 
 #include <ctype.h>
 #include <dirent.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 namespace settings {
 
 namespace {
-
-void trim_ascii(char *s) {
-    if (!s) return;
-    size_t len = strlen(s);
-    while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' || s[len - 1] == ' ' ||
-                       s[len - 1] == '\t')) {
-        s[--len] = '\0';
-    }
-    size_t st = 0;
-    while (s[st] == ' ' || s[st] == '\t') st++;
-    if (st > 0) memmove(s, s + st, len - st + 1);
-}
 
 void split_csv_list(const char *val, ui::Vec<ui::String> &out) {
     out.clear();
@@ -70,15 +56,13 @@ bool parse_app_file(const char *path, AppEntryInfo *out) {
 
     char line[512];
     while (fgets(line, sizeof(line), f)) {
-        trim_ascii(line);
-        if (line[0] == '\0' || line[0] == '#') continue;
-        char *eq = strchr(line, '=');
+        char *trimmed = trim_ascii_inplace(line);
+        if (trimmed[0] == '\0' || trimmed[0] == '#') continue;
+        char *eq = strchr(trimmed, '=');
         if (!eq) continue;
         *eq = '\0';
-        char *k = line;
-        char *v = eq + 1;
-        trim_ascii(k);
-        trim_ascii(v);
+        char *k = trim_ascii_inplace(trimmed);
+        char *v = trim_ascii_inplace(eq + 1);
         if (strcmp(k, "id") == 0) out->id = v;
         else if (strcmp(k, "name") == 0) out->name = v;
         else if (strcmp(k, "name_es") == 0) out->name_es = v;
@@ -177,46 +161,16 @@ bool read_pins_file(const char *path, ui::Vec<ui::String> &out) {
     if (!f) return false;
     char line[256];
     while (fgets(line, sizeof(line), f)) {
-        trim_ascii(line);
-        if (line[0] == '\0' || line[0] == '#') continue;
-        out.push_back(ui::String(line));
+        char *p = trim_ascii_inplace(line);
+        if (p[0] == '\0' || p[0] == '#') continue;
+        out.push_back(ui::String(p));
     }
     fclose(f);
     return true;
 }
 
 bool send_notify_sock_cmd(const char *sock_path, const char *cmd, ui::String *out_resp) {
-    if (!sock_path || !sock_path[0] || !cmd || !cmd[0]) return false;
-    struct sockaddr_un un;
-    memset(&un, 0, sizeof(un));
-    if (strlen(sock_path) >= sizeof(un.sun_path)) return false;
-
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) return false;
-    un.sun_family = AF_UNIX;
-    snprintf(un.sun_path, sizeof(un.sun_path), "%s", sock_path);
-    if (connect(fd, reinterpret_cast<struct sockaddr *>(&un), sizeof(un)) < 0) {
-        close(fd);
-        return false;
-    }
-    size_t len = strlen(cmd);
-    if (write(fd, cmd, len) != static_cast<ssize_t>(len)) {
-        close(fd);
-        return false;
-    }
-    char buf[256];
-    struct pollfd p {
-        fd, POLLIN, 0
-    };
-    if (poll(&p, 1, 250) > 0) {
-        ssize_t n = read(fd, buf, sizeof(buf) - 1);
-        if (n > 0) {
-            buf[n] = '\0';
-            if (out_resp) *out_resp = buf;
-        }
-    }
-    close(fd);
-    return true;
+    return unix_sock_exchange(sock_path, cmd, out_resp, 250, false);
 }
 
 ui::String assoc_config_key(const char *mime_or_ext) {
@@ -224,11 +178,31 @@ ui::String assoc_config_key(const char *mime_or_ext) {
     if (!mime_or_ext) return out;
     for (size_t i = 0; mime_or_ext[i]; i++) {
         char c = mime_or_ext[i];
-        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                  (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+        bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                  c == '.' || c == '_' || c == '-';
         out.push_back(ok ? c : '_');
     }
     return out;
+}
+
+ui::String localized_app_name(const AppEntryInfo &a) {
+    if (is_spanish_locale() && !a.name_es.empty()) {
+        return a.name_es;
+    }
+    return a.name.empty() ? a.id : a.name;
+}
+
+ui::String resolve_app_display_name(const ui::Vec<AppEntryInfo> &apps, const char *app_id) {
+    if (!app_id || !app_id[0]) return ui::String();
+    for (size_t i = 0; i < apps.size(); i++) {
+        if (apps[i].id == app_id) {
+            return localized_app_name(apps[i]);
+        }
+    }
+    return ui::String(app_id);
 }
 
 } // namespace
@@ -236,8 +210,13 @@ ui::String assoc_config_key(const char *mime_or_ext) {
 ui::Vec<AppEntryInfo> collect_registered_apps(const ConfigStore *cfg, const AppsNotifyPaths &paths) {
     ui::Vec<AppEntryInfo> apps;
     load_apps_dir(paths.sys_apps_dir, apps);
-    if (apps.empty() && paths.fallback_apps_dir && paths.fallback_apps_dir[0]) {
-        load_apps_dir(paths.fallback_apps_dir, apps);
+    if (apps.empty()) {
+        if (paths.fallback_apps_dir && paths.fallback_apps_dir[0]) {
+            load_apps_dir(paths.fallback_apps_dir, apps);
+        } else {
+            ui::String fb = resolve_os_share_dir("apps");
+            if (!fb.empty()) load_apps_dir(fb.c_str(), apps);
+        }
     }
     ui::String udir = resolve_user_apps_dir(cfg, paths);
     load_apps_dir(udir.c_str(), apps);
@@ -270,15 +249,9 @@ ui::Vec<AppEntryInfo> collect_registered_apps(const ConfigStore *cfg, const Apps
         }
     }
 
-    for (size_t i = 1; i < apps.size(); i++) {
-        AppEntryInfo key = ui::move(apps[i]);
-        size_t j = i;
-        while (j > 0 && strcmp(apps[j - 1].name.c_str(), key.name.c_str()) > 0) {
-            apps[j] = ui::move(apps[j - 1]);
-            j--;
-        }
-        apps[j] = ui::move(key);
-    }
+    insertion_sort(apps, [](const AppEntryInfo &a, const AppEntryInfo &b) {
+        return strcmp(a.name.c_str(), b.name.c_str());
+    });
     return apps;
 }
 
@@ -339,30 +312,48 @@ bool set_app_desktop_icon(const char *app_id, bool enabled, ConfigStore *cfg,
 ui::Vec<FileAssocInfo> collect_file_associations(const ui::Vec<AppEntryInfo> &apps,
                                                  const ConfigStore *cfg) {
     ui::Vec<FileAssocInfo> out;
+    auto append_unique_target = [&](const ui::String &target, const AppEntryInfo &owner) {
+        if (target.empty()) return;
+        for (size_t k = 0; k < out.size(); k++) {
+            if (out[k].target == target) {
+                return;
+            }
+        }
+        ui::String ov;
+        if (cfg) {
+            ui::String key = assoc_config_key(target.c_str());
+            ov = cfg->get_string(key.c_str(), "");
+            if (ov.empty() && target[0] == '.') {
+                ui::String alt = assoc_config_key(target.c_str() + 1);
+                ov = cfg->get_string(alt.c_str(), "");
+            }
+        }
+        FileAssocInfo fa;
+        fa.target = target;
+        fa.app_id = ov.empty() ? owner.id : ov;
+        fa.app_name = ov.empty() ? localized_app_name(owner)
+                                 : resolve_app_display_name(apps, fa.app_id.c_str());
+        out.push_back(ui::move(fa));
+    };
+
     for (size_t i = 0; i < apps.size(); i++) {
         const AppEntryInfo &a = apps[i];
         for (size_t m = 0; m < a.mime_types.size(); m++) {
-            FileAssocInfo fa;
-            fa.target = a.mime_types[m];
-            ui::String key = assoc_config_key(fa.target.c_str());
-            ui::String ov = cfg ? cfg->get_string(key.c_str(), "") : ui::String();
-            fa.app_id = ov.empty() ? a.id : ov;
-            fa.app_name = (fa.app_id == a.id) ? a.name : fa.app_id;
-            out.push_back(ui::move(fa));
+            append_unique_target(a.mime_types[m], a);
         }
         for (size_t e = 0; e < a.extensions.size(); e++) {
-            FileAssocInfo fa;
-            fa.target = ui::String::format(".%s", a.extensions[e].c_str());
-            fa.app_id = a.id;
-            fa.app_name = a.name;
-            out.push_back(ui::move(fa));
+            const char *raw_ext = a.extensions[e].c_str();
+            while (*raw_ext == '.') raw_ext++;
+            if (!raw_ext[0]) continue;
+            ui::String dot_ext = ui::String::format(".%s", raw_ext);
+            append_unique_target(dot_ext, a);
         }
     }
     return out;
 }
 
 bool set_mime_default_app(const char *mime_or_ext, const char *app_id, ConfigStore *cfg) {
-    if (!mime_or_ext || !mime_or_ext[0] || !app_id || !app_id[0] || !cfg) return false;
+    if (!mime_or_ext || !mime_or_ext[0] || !is_valid_app_id(app_id) || !cfg) return false;
     ui::String key = assoc_config_key(mime_or_ext);
     if (!cfg->set_string(key.c_str(), app_id)) return false;
     return cfg->save();
@@ -397,8 +388,7 @@ bool send_test_notification(const char *summary, const char *body, const ConfigS
                             const AppsNotifyPaths &paths, ui::String *out_resp) {
     if (cfg && cfg->is_sandboxed() && (!paths.notify_sock || !paths.notify_sock[0])) {
         if (out_resp) {
-            *out_resp = loc_str("Notification IPC disabled in sandbox mode",
-                                "IPC de notificaciones deshabilitado en sandbox");
+            *out_resp = tr("settings.apps.notification_ipc_disabled_in_sandbox");
         }
         return false;
     }
@@ -423,8 +413,7 @@ bool clear_desktop_notifications(const ConfigStore *cfg, const AppsNotifyPaths &
                                  ui::String *out_resp) {
     if (cfg && cfg->is_sandboxed() && (!paths.notify_sock || !paths.notify_sock[0])) {
         if (out_resp) {
-            *out_resp = loc_str("Notification IPC disabled in sandbox mode",
-                                "IPC de notificaciones deshabilitado en sandbox");
+            *out_resp = tr("settings.apps.notification_ipc_disabled_in_sandbox");
         }
         return false;
     }
