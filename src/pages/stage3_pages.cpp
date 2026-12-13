@@ -224,8 +224,9 @@ class DisplayPage : public SettingsPage {
             it.category_en = "Display";
             it.category_es = "Pantalla";
             it.keywords = "brightness backlight dimmer sun brillo pantalla luz";
-            it.value_provider = []() {
-                BacklightState b = collect_backlight_state();
+            it.value_provider = [this]() {
+                const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+                BacklightState b = collect_backlight_state(cfg);
                 return ui::String::format("%d%%", b.percent);
             };
             index.add(ui::move(it));

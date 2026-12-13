@@ -353,6 +353,9 @@ bool set_mime_default_app(const char *mime_or_ext, const char *app_id, ConfigSto
 NotifyStatus collect_notify_status(const ConfigStore *cfg, const AppsNotifyPaths &paths) {
     NotifyStatus st;
     st.dnd_enabled = cfg ? cfg->get_bool("notifications.dnd", false) : false;
+    if (cfg && cfg->is_sandboxed() && (!paths.notify_sock || !paths.notify_sock[0])) {
+        return st;
+    }
     ui::String sock = resolve_notify_sock(paths);
     ui::String resp;
     if (send_notify_sock_cmd(sock.c_str(), "COUNT\n", &resp)) {
@@ -372,8 +375,15 @@ bool set_dnd_enabled(bool enabled, ConfigStore *cfg) {
     return cfg->save();
 }
 
-bool send_test_notification(const char *summary, const char *body, const AppsNotifyPaths &paths,
-                            ui::String *out_resp) {
+bool send_test_notification(const char *summary, const char *body, const ConfigStore *cfg,
+                            const AppsNotifyPaths &paths, ui::String *out_resp) {
+    if (cfg && cfg->is_sandboxed() && (!paths.notify_sock || !paths.notify_sock[0])) {
+        if (out_resp) {
+            *out_resp = loc_str("Notification IPC disabled in sandbox mode",
+                                "IPC de notificaciones deshabilitado en sandbox");
+        }
+        return false;
+    }
     ui::String sock = resolve_notify_sock(paths);
     const char *sum = (summary && summary[0]) ? summary : "Brisa Settings";
     const char *bd = body ? body : "";
@@ -382,7 +392,15 @@ bool send_test_notification(const char *summary, const char *body, const AppsNot
     return send_notify_sock_cmd(sock.c_str(), cmd.c_str(), out_resp);
 }
 
-bool clear_desktop_notifications(const AppsNotifyPaths &paths, ui::String *out_resp) {
+bool clear_desktop_notifications(const ConfigStore *cfg, const AppsNotifyPaths &paths,
+                                 ui::String *out_resp) {
+    if (cfg && cfg->is_sandboxed() && (!paths.notify_sock || !paths.notify_sock[0])) {
+        if (out_resp) {
+            *out_resp = loc_str("Notification IPC disabled in sandbox mode",
+                                "IPC de notificaciones deshabilitado en sandbox");
+        }
+        return false;
+    }
     ui::String sock = resolve_notify_sock(paths);
     return send_notify_sock_cmd(sock.c_str(), "CLEAR\n", out_resp);
 }

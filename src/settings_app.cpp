@@ -118,7 +118,7 @@ void SettingsApp::init(ui::EventLoop *loop, const char *initial_page) {
     register_stage2_pages(registry_);
     register_stage3_pages(registry_);
     register_stage4_pages(registry_);
-    registry_.rebuild_search_index(search_index_);
+    registry_.rebuild_search_index(search_index_, &config_);
     for (size_t i = 0; i < registry_.count(); i++) {
         page_views_.push_back(nullptr);
     }

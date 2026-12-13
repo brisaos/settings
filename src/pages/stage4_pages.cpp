@@ -537,7 +537,10 @@ class DevicesInputPage : public SettingsPage {
             it.category_en = "Devices & Input";
             it.category_es = "Dispositivos y entrada";
             it.keywords = "keyboard keymap layout us es latam repeat loadkeys teclado";
-            it.value_provider = []() { return load_input_state().active_keymap; };
+            it.value_provider = [this]() {
+                const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+                return load_input_state(cfg).active_keymap;
+            };
             index.add(ui::move(it));
         }
         {
@@ -772,29 +775,36 @@ class AppsNotifyPage : public SettingsPage {
         test_toast_btn_ = new ui::Button("", ui::ButtonVariant::Accent);
         test_toast_btn_->on_click = [this]() {
             ui::String resp;
+            const ConfigStore *cfg = ctx_ ? ctx_->config : nullptr;
             bool ok = send_test_notification(
                 loc_str("Brisa Settings", "Configuración de Brisa"),
                 loc_str("Test desktop notification from Apps & Notifications",
                         "Notificación de prueba desde Configuración"),
-                AppsNotifyPaths(), &resp);
+                cfg, AppsNotifyPaths(), &resp);
             on_refresh();
             if (ctx_ && ctx_->show_toast) {
-                ctx_->show_toast(ok ? loc_str("Notification sent to desktop",
-                                              "Notificación enviada al escritorio")
-                                    : loc_str("notify.sock offline (desktop-shell inactive)",
-                                              "notify.sock sin conexión (desktop-shell inactivo)"),
-                                 !ok, nullptr);
+                ctx_->show_toast(
+                    ok ? loc_str("Notification sent to desktop",
+                                 "Notificación enviada al escritorio")
+                       : (resp.empty()
+                              ? loc_str("notify.sock offline (desktop-shell inactive)",
+                                        "notify.sock sin conexión (desktop-shell inactivo)")
+                              : resp.c_str()),
+                    !ok, nullptr);
             }
         };
         clear_notify_btn_ = new ui::Button("", ui::ButtonVariant::Standard);
         clear_notify_btn_->on_click = [this]() {
             ui::String resp;
-            bool ok = clear_desktop_notifications(AppsNotifyPaths(), &resp);
+            const ConfigStore *cfg = ctx_ ? ctx_->config : nullptr;
+            bool ok = clear_desktop_notifications(cfg, AppsNotifyPaths(), &resp);
             on_refresh();
             if (ctx_ && ctx_->show_toast) {
                 ctx_->show_toast(ok ? loc_str("Cleared desktop notifications",
                                               "Notificaciones limpiadas")
-                                    : loc_str("notify.sock offline", "notify.sock sin conexión"),
+                                    : (resp.empty()
+                                           ? loc_str("notify.sock offline", "notify.sock sin conexión")
+                                           : resp.c_str()),
                                  !ok, nullptr);
             }
         };

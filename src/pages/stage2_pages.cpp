@@ -272,7 +272,10 @@ class SystemPage : public SettingsPage {
             it.category_en = "System";
             it.category_es = "Sistema";
             it.keywords = "about specs kernel hostname rename cpu uname version acerca equipo nombre";
-            it.value_provider = []() { return collect_sys_info().hostname; };
+            it.value_provider = [this]() {
+                const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+                return collect_sys_info(cfg).hostname;
+            };
             index.add(ui::move(it));
         }
         {
@@ -854,9 +857,10 @@ class LockScreenPage : public SettingsPage {
         it.category_en = "Lock Screen";
         it.category_es = "Pantalla de bloqueo";
         it.keywords = "lock screen password user account auth brisa-auth win+l bloqueo contrasena perfil";
-        it.value_provider = []() {
-            return load_auth_profile().password_required ? loc_str("Protected", "Protegido")
-                                                         : loc_str("No password", "Sin clave");
+        it.value_provider = [this]() {
+            const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+            return load_auth_profile(cfg).password_required ? loc_str("Protected", "Protegido")
+                                                            : loc_str("No password", "Sin clave");
         };
         index.add(ui::move(it));
     }

@@ -1392,10 +1392,16 @@ void test_apps_notify_backend() {
     assert(assocs.size() >= 2);
     assert(assocs[0].target == "inode/directory" && assocs[0].app_id == "terminal");
 
-    /* DND + notify status offline handling. */
+    /* DND + notify status offline handling + sandbox notify.sock block. */
     assert(settings::set_dnd_enabled(true, &cfg));
     settings::NotifyStatus ns = settings::collect_notify_status(&cfg, ap);
     assert(!ns.reachable && ns.dnd_enabled);
+    ui::String nresp;
+    assert(!settings::send_test_notification("Test", "Body", &cfg, settings::AppsNotifyPaths(), &nresp));
+    assert(!nresp.empty());
+    nresp.clear();
+    assert(!settings::clear_desktop_notifications(&cfg, settings::AppsNotifyPaths(), &nresp));
+    assert(!nresp.empty());
 
     printf("[PASS] test_apps_notify_backend\n");
 }

@@ -91,6 +91,12 @@ class SettingsPage {
     /* Optional second breadcrumb level for in-page drill-down views. */
     virtual ui::String subpage_title() const { return ui::String(); }
     virtual bool clear_subpage() { return false; }
+
+    void set_search_config(const ConfigStore *cfg) { search_cfg_ = cfg; }
+    const ConfigStore *search_config() const { return search_cfg_; }
+
+  private:
+    const ConfigStore *search_cfg_ = nullptr;
 };
 
 struct NavHistoryEntry {
@@ -118,7 +124,7 @@ class PageRegistry {
     int32_t index_of(const char *id) const;
 
     /* Populates index with entries from every registered page. */
-    void rebuild_search_index(SearchIndex &index) const;
+    void rebuild_search_index(SearchIndex &index, const ConfigStore *cfg = nullptr) const;
 
     /* History stack management. */
     bool navigate(const char *page_id, const char *setting_id = nullptr);

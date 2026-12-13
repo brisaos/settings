@@ -690,8 +690,9 @@ class TimeLangPage : public SettingsPage {
             it.category_es = "Hora e idioma";
             it.keywords = "timezone zoneinfo localtime region city zona horaria";
             it.value_provider = [this]() {
-                TimeLocalePaths p = default_time_locale_paths(ctx_ ? ctx_->config : nullptr);
-                return detect_current_timezone(p, ctx_ ? ctx_->config : nullptr);
+                const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+                TimeLocalePaths p = default_time_locale_paths(cfg);
+                return detect_current_timezone(p, cfg);
             };
             index.add(ui::move(it));
         }
