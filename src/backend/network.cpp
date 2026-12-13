@@ -495,6 +495,16 @@ NetworkSnapshot collect_network_info(const ConfigStore *cfg, const NetworkPaths 
 bool send_net_control(const char *cmd, const char *iface, const ConfigStore *cfg,
                       const NetworkPaths &paths, bool live_exec, ui::String *out_msg) {
     if (!cmd || !iface || !iface[0]) return false;
+    bool valid_cmd = (strcmp(cmd, "UP") == 0 || strcmp(cmd, "DOWN") == 0 ||
+                      strcmp(cmd, "RENEW") == 0 || strcmp(cmd, "DHCP") == 0);
+    if (!valid_cmd) return false;
+    size_t ilen = 0;
+    for (; iface[ilen]; ilen++) {
+        unsigned char c = static_cast<unsigned char>(iface[ilen]);
+        if (ilen >= 15 || !(isalnum(c) || c == '.' || c == '_' || c == '-' || c == ':')) {
+            return false;
+        }
+    }
     if (!live_exec || (cfg && cfg->is_sandboxed())) {
         if (out_msg) {
             *out_msg = loc_str("Interface control disabled in host sandbox mode",

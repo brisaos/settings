@@ -403,10 +403,19 @@ bool send_test_notification(const char *summary, const char *body, const ConfigS
         return false;
     }
     ui::String sock = resolve_notify_sock(paths);
-    const char *sum = (summary && summary[0]) ? summary : "Brisa Settings";
-    const char *bd = body ? body : "";
+    auto sanitize_wire = [](const char *s, const char *fallback) {
+        const char *src = (s && s[0]) ? s : fallback;
+        ui::String clean;
+        for (size_t i = 0; src && src[i] && i < 256; i++) {
+            unsigned char c = static_cast<unsigned char>(src[i]);
+            clean.push_back((c < 0x20 || c == '\t') ? ' ' : static_cast<char>(c));
+        }
+        return clean;
+    };
+    ui::String sum = sanitize_wire(summary, "Brisa Settings");
+    ui::String bd = sanitize_wire(body, "");
     ui::String cmd = ui::String::format("NOTIFY normal 4000 Brisa Settings\tbell\t%s\t%s\n",
-                                        sum, bd);
+                                        sum.c_str(), bd.c_str());
     return send_notify_sock_cmd(sock.c_str(), cmd.c_str(), out_resp);
 }
 

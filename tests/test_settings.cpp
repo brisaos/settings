@@ -1080,6 +1080,11 @@ void test_personalization_and_display_backends() {
     close(srv);
     unlink(ctl_sock.c_str());
 
+    /* Output token & compositor IPC injection rejection. */
+    assert(!settings::save_display_scale_preference(&cfg, "DP-1\nSHUTDOWN", 150));
+    assert(!settings::send_compositor_ctl(&cfg, "SET_REPEAT 25 300\nSHUTDOWN", nullptr,
+                                           ctl_sock.c_str()));
+
     printf("[PASS] test_personalization_and_display_backends\n");
 }
 
@@ -1241,9 +1246,11 @@ void test_network_backend() {
     settings::NetworkSnapshot ns2 = settings::collect_network_info(&cfg, np, false);
     assert(ns2.hosts.size() == 2 && ns2.nameservers.size() == 1 && ns2.nameservers[0] == "9.9.9.9");
 
-    /* Firewall mutation and netctl must be blocked in sandbox. */
+    /* Firewall mutation and netctl must be blocked in sandbox and on invalid tokens. */
     assert(!settings::run_firewall_action("apply", &cfg, np, true, &err));
     assert(!settings::send_net_control("RENEW", "eth0", &cfg, np, true, &err));
+    assert(!settings::send_net_control("RENEW", "eth0\nDOWN eth0", nullptr, np, true, &err));
+    assert(!settings::send_net_control("BADCMD", "eth0", nullptr, np, true, &err));
 
     /* Live DNS lookup fallback (localhost). */
     ui::String dns_out;

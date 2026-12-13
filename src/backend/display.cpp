@@ -2,6 +2,7 @@
 
 #include "xdg-output-unstable-v1-client-protocol.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <poll.h>
 #include <stdio.h>
@@ -20,6 +21,30 @@ int32_t clamp_brightness(int32_t v) {
     if (v < 5) return 5;
     if (v > 100) return 100;
     return v;
+}
+
+bool is_safe_output_token(const char *s) {
+    if (!s || !s[0]) return false;
+    size_t len = 0;
+    for (; s[len]; len++) {
+        if (len >= 64) return false;
+        unsigned char c = static_cast<unsigned char>(s[len]);
+        if (!(isalnum(c) || c == '.' || c == '_' || c == '-' || c == ':')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool is_single_line_ctl_cmd(const char *cmd) {
+    if (!cmd || !cmd[0]) return false;
+    for (size_t i = 0; cmd[i]; i++) {
+        unsigned char c = static_cast<unsigned char>(cmd[i]);
+        if (c == '\r' || (c == '\n' && cmd[i + 1] != '\0') || (c < 0x20 && c != '\n')) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool read_first_line_trim(const char *path, char *buf, size_t sz) {
@@ -351,6 +376,7 @@ bool send_compositor_ctl(const ConfigStore *cfg, const char *cmd, ui::String *ou
     if (!cmd || !cmd[0]) return false;
     if (!sock_override && cfg && cfg->is_sandboxed()) return false;
 
+    if (!is_single_line_ctl_cmd(cmd)) return false;
     ui::String sock_path;
     if (sock_override && sock_override[0]) {
         sock_path = sock_override;
@@ -410,6 +436,9 @@ bool send_compositor_ctl(const ConfigStore *cfg, const char *cmd, ui::String *ou
 
 bool save_display_scale_preference(ConfigStore *cfg, const char *output_name, int32_t scale_pct) {
     if (!cfg) return false;
+    if (output_name && output_name[0] && !is_safe_output_token(output_name)) {
+        return false;
+    }
     int32_t clamped = ui::clamp(scale_pct, 100, 200);
     cfg->set_int("display.scale_pct", clamped);
     if (output_name && output_name[0]) {
