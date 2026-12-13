@@ -805,6 +805,9 @@ class LockScreenPage : public SettingsPage {
     void on_enter() override { on_refresh(); }
 
     void on_leave() override {
+        if (cur_pw_input_) cur_pw_input_->set_text("");
+        if (new_pw_input_) new_pw_input_->set_text("");
+        if (conf_pw_input_) conf_pw_input_->set_text("");
         if (lock_dialog_ && lock_dialog_->is_open()) {
             lock_dialog_->close(ui::DialogResult::Cancel);
         }
@@ -934,10 +937,19 @@ class LockScreenPage : public SettingsPage {
         clear_pw_cb_->set_visible(cur.password_required);
 
         lock_dialog_->on_result = [this](ui::DialogResult res) {
-            if (res != ui::DialogResult::Primary) return;
+            auto clear_inputs = [this]() {
+                if (cur_pw_input_) cur_pw_input_->set_text("");
+                if (new_pw_input_) new_pw_input_->set_text("");
+                if (conf_pw_input_) conf_pw_input_->set_text("");
+            };
+            if (res != ui::DialogResult::Primary) {
+                clear_inputs();
+                return;
+            }
             AuthProfile check = load_auth_profile(ctx_ ? ctx_->config : nullptr);
             if (check.password_required &&
                 !verify_lock_password(check, cur_pw_input_->text().c_str())) {
+                clear_inputs();
                 if (ctx_ && ctx_->show_toast) {
                     ctx_->show_toast(loc_str("Current password is incorrect",
                                              "La contraseña actual es incorrecta"),
@@ -948,6 +960,7 @@ class LockScreenPage : public SettingsPage {
             bool remove_pw = clear_pw_cb_->checked();
             ui::String np = new_pw_input_->text();
             ui::String cp = conf_pw_input_->text();
+            clear_inputs();
             if (!remove_pw && np != cp) {
                 if (ctx_ && ctx_->show_toast) {
                     ctx_->show_toast(loc_str("New passwords do not match",

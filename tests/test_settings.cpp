@@ -980,6 +980,21 @@ void test_services_and_auth_backends() {
     assert(!p3.password_required);
     assert(p3.display_name == "Matias Dev");
 
+    /* Auth file must be 0600 and preserve comments & other user entries. */
+    ui::String auth_p = cfg.resolve_system_path("/etc/brisa-auth.conf");
+    struct stat auth_st {};
+    assert(stat(auth_p.c_str(), &auth_st) == 0 && (auth_st.st_mode & 0777) == 0600);
+    write_text_file(auth_p.c_str(), "# header\nbrisa:Brisa::\nalice:Alice Dev:s1:h1\n");
+    assert(settings::save_lock_profile("Matias", "pw123", false, &cfg, "/etc/brisa-auth.conf", &err));
+    FILE *af = fopen(auth_p.c_str(), "r");
+    assert(af != nullptr);
+    ui::String acontent;
+    char abuf[256];
+    while (fgets(abuf, sizeof(abuf), af)) acontent.append(abuf);
+    fclose(af);
+    assert(strstr(acontent.c_str(), "# header") != nullptr);
+    assert(strstr(acontent.c_str(), "alice:Alice Dev:s1:h1") != nullptr);
+
     printf("[PASS] test_services_and_auth_backends\n");
 }
 
