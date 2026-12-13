@@ -44,6 +44,24 @@ void split_csv_list(const char *val, ui::Vec<ui::String> &out) {
     }
 }
 
+bool is_valid_app_id(const char *id) {
+    if (!id || !id[0]) return false;
+    unsigned char first = static_cast<unsigned char>(id[0]);
+    if (!isalnum(first)) return false;
+    size_t len = 0;
+    for (; id[len]; len++) {
+        if (len >= 64) return false;
+        unsigned char c = static_cast<unsigned char>(id[len]);
+        if (!(isalnum(c) || c == '.' || c == '_' || c == '-')) {
+            return false;
+        }
+        if (c == '.' && id[len + 1] == '.') {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool parse_app_file(const char *path, AppEntryInfo *out) {
     FILE *f = fopen(path, "r");
     if (!f) return false;
@@ -80,7 +98,7 @@ bool parse_app_file(const char *path, AppEntryInfo *out) {
     fclose(f);
     if (out->name.empty()) out->name = out->id;
     if (out->app_id.empty()) out->app_id = out->id;
-    return !out->id.empty() && !out->exec_cmd.empty();
+    return is_valid_app_id(out->id.c_str()) && !out->exec_cmd.empty();
 }
 
 ui::String resolve_user_apps_dir(const ConfigStore *cfg, const AppsNotifyPaths &paths) {
@@ -243,6 +261,15 @@ ui::Vec<AppEntryInfo> collect_registered_apps(const ConfigStore *cfg, const Apps
         }
     }
 
+    if (cfg) {
+        for (size_t i = 0; i < apps.size(); i++) {
+            ui::String dk = ui::String::format("desktop.icon.%s", apps[i].id.c_str());
+            if (!cfg->get_string(dk.c_str(), "").empty()) {
+                apps[i].desktop_icon = cfg->get_bool(dk.c_str(), apps[i].desktop_icon);
+            }
+        }
+    }
+
     for (size_t i = 1; i < apps.size(); i++) {
         AppEntryInfo key = ui::move(apps[i]);
         size_t j = i;
@@ -257,7 +284,7 @@ ui::Vec<AppEntryInfo> collect_registered_apps(const ConfigStore *cfg, const Apps
 
 bool set_app_taskbar_pinned(const char *app_id, bool pinned, ConfigStore *cfg,
                             const AppsNotifyPaths &paths) {
-    if (!app_id || !app_id[0]) return false;
+    if (!is_valid_app_id(app_id)) return false;
     ui::Vec<AppEntryInfo> apps = collect_registered_apps(cfg, paths);
     ui::String pins_p = resolve_pins_path(cfg, paths);
     ui::String persist_p = resolve_persistent_pins_path(cfg, paths);
@@ -278,7 +305,7 @@ bool set_app_taskbar_pinned(const char *app_id, bool pinned, ConfigStore *cfg,
 
 bool set_app_desktop_icon(const char *app_id, bool enabled, ConfigStore *cfg,
                           const AppsNotifyPaths &paths) {
-    if (!app_id || !app_id[0]) return false;
+    if (!cfg || !is_valid_app_id(app_id)) return false;
     ui::Vec<AppEntryInfo> apps = collect_registered_apps(cfg, paths);
     const AppEntryInfo *target = nullptr;
     for (size_t i = 0; i < apps.size(); i++) {
@@ -289,33 +316,24 @@ bool set_app_desktop_icon(const char *app_id, bool enabled, ConfigStore *cfg,
     }
     if (!target) return false;
 
+    /* Clean up any legacy Brisa Settings .app clone so exec lines never shadow system apps. */
     ui::String udir = resolve_user_apps_dir(cfg, paths);
-    ui::String out_path = ui::String::format("%s/%s.app", udir.c_str(), target->id.c_str());
-    ui::String body = ui::String::format(
-        "# User app override (Brisa Settings)\n"
-        "id = %s\nname = %s\nname_es = %s\nicon = %s\nexec = %s\napp_id = %s\ncategory = %s\n"
-        "pinned = %s\ndesktop_icon = %s\n",
-        target->id.c_str(), target->name.c_str(), target->name_es.c_str(),
-        target->icon_name.c_str(), target->exec_cmd.c_str(), target->app_id.c_str(),
-        target->category.c_str(), target->pinned ? "true" : "false",
-        enabled ? "true" : "false");
-    if (!target->mime_types.empty()) {
-        body.append("mime_types = ");
-        for (size_t i = 0; i < target->mime_types.size(); i++) {
-            if (i > 0) body.append(",");
-            body.append(target->mime_types[i]);
+    ui::String legacy_path = ui::String::format("%s/%s.app", udir.c_str(), target->id.c_str());
+    FILE *lf = fopen(legacy_path.c_str(), "r");
+    if (lf) {
+        char hdr[64] = {};
+        if (fgets(hdr, sizeof(hdr), lf) &&
+            strncmp(hdr, "# User app override (Brisa Settings)", 36) == 0) {
+            fclose(lf);
+            unlink(legacy_path.c_str());
+        } else {
+            fclose(lf);
         }
-        body.push_back('\n');
     }
-    if (!target->extensions.empty()) {
-        body.append("extensions = ");
-        for (size_t i = 0; i < target->extensions.size(); i++) {
-            if (i > 0) body.append(",");
-            body.append(target->extensions[i]);
-        }
-        body.push_back('\n');
-    }
-    return ConfigStore::write_file_atomic(out_path.c_str(), body.c_str(), body.size());
+
+    ui::String key = ui::String::format("desktop.icon.%s", target->id.c_str());
+    cfg->set_bool(key.c_str(), enabled);
+    return cfg->save();
 }
 
 ui::Vec<FileAssocInfo> collect_file_associations(const ui::Vec<AppEntryInfo> &apps,

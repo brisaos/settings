@@ -1374,6 +1374,8 @@ void test_apps_notify_backend() {
                     "id=terminal\nname=Terminal\nicon=terminal\nexec=/bin/havoc\n"
                     "mime_types=application/x-shellscript\nextensions=sh\npinned=true\n"
                     "desktop_icon=true\n");
+    write_text_file(ui::String::format("%s/evil.app", sys_apps.c_str()).c_str(),
+                    "id=../../evil\nname=Evil\nexec=/bin/sh\n");
 
     settings::AppsNotifyPaths ap;
     ap.sys_apps_dir = sys_apps.c_str();
@@ -1387,9 +1389,11 @@ void test_apps_notify_backend() {
     assert(list[0].id == "explorer" && !list[0].pinned);
     assert(list[1].id == "terminal" && list[1].pinned && list[1].desktop_icon);
 
-    /* Pin explorer & toggle desktop_icon override cleanly. */
+    /* Pin explorer & toggle desktop_icon override cleanly without cloning exec into user .app. */
     assert(settings::set_app_taskbar_pinned("explorer", true, &cfg, ap));
     assert(settings::set_app_desktop_icon("explorer", true, &cfg, ap));
+    assert(!settings::set_app_desktop_icon("../../evil", true, &cfg, ap));
+    assert(access(ui::String::format("%s/explorer.app", usr_apps.c_str()).c_str(), F_OK) != 0);
     ui::Vec<settings::AppEntryInfo> list2 = settings::collect_registered_apps(&cfg, ap);
     assert(list2[0].pinned && list2[0].desktop_icon);
 
