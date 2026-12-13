@@ -59,11 +59,13 @@ $(BUILD_DIR)/settings: $(OBJS) $(GFX_OBJS) $(OS_BUILD)/libui.a
 	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections $(OBJS) $(LIBS) -o $@
 
 install: all
-	mkdir -p $(DESTDIR)/bin $(DESTDIR)/usr/share/apps
+	mkdir -p $(DESTDIR)/bin $(DESTDIR)/usr/share/apps $(DESTDIR)/usr/share/settings/locale
 	cp $(BUILD_DIR)/settings $(DESTDIR)/bin/settings
 	chmod 0755 $(DESTDIR)/bin/settings
 	cp share/apps/settings.app $(DESTDIR)/usr/share/apps/settings.app
 	chmod 0644 $(DESTDIR)/usr/share/apps/settings.app
+	cp share/locale/*.lang $(DESTDIR)/usr/share/settings/locale/
+	chmod 0644 $(DESTDIR)/usr/share/settings/locale/*.lang
 
 unit-test: $(BUILD_DIR)/test_settings
 	$(abspath $(BUILD_DIR))/test_settings
@@ -72,10 +74,12 @@ $(BUILD_DIR)/test_settings: tests/test_settings.cpp $(CORE_OBJS) $(GFX_OBJS) $(O
 	$(MUSL_CXX) -static $(CXXFLAGS) -Wl,--gc-sections $(INC_FLAGS) \
 		tests/test_settings.cpp $(CORE_OBJS) $(LIBS) -o $@
 
+ANALYZER_FLAGS ?= -fanalyzer -Wno-analyzer-use-of-uninitialized-value -Wno-analyzer-possible-null-dereference -Wno-analyzer-possible-null-argument -Wno-analyzer-malloc-leak
+
 check:
 	for f in $(SRCS) tests/test_settings.cpp; do \
 		[ -f "$$f" ] || continue; \
-		$(MUSL_CXX) $(CXXFLAGS) $(INC_FLAGS) -c "$$f" -o /dev/null || exit 1; \
+		$(MUSL_CXX) $(CXXFLAGS) $(ANALYZER_FLAGS) $(INC_FLAGS) -c "$$f" -o /dev/null || exit 1; \
 	done
 
 clean:
