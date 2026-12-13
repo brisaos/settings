@@ -7,6 +7,7 @@
 #include "backend/sys_info.hpp"
 #include "i18n_local.hpp"
 #include "layout.hpp"
+#include "theme.hpp"
 #include "ui_kit/setting_cards.hpp"
 #include "widgets.hpp"
 
@@ -57,11 +58,42 @@ class NetworkPage : public SettingsPage {
         sec_dns_ = new SectionHeader("");
         col->add_child(sec_dns_);
 
-        dns_card_ = new SettingCard("globe", "", "");
+        dns_exp_ = new ExpanderCard("globe", "", "");
+        dns_exp_->set_expanded(true);
+        auto *dns_body = dns_exp_->body();
+        dns_body->set_gap(8);
+
+        auto *dns_row = new ui::Row();
+        dns_row->set_gap(6);
+        dns_row->set_cross_align(ui::Align::Center);
+        dns_input_ = new ui::TextBox("1.1.1.1, 8.8.8.8", false);
+        dns_input_->set_flex(1.0f);
+        dns_input_->on_submit = [this](const ui::String &) { save_dns_servers(); };
+        save_dns_btn_ = new ui::Button("", ui::ButtonVariant::Accent);
+        save_dns_btn_->on_click = [this]() { save_dns_servers(); };
+        dhcp_dns_btn_ = new ui::Button("", ui::ButtonVariant::Standard);
+        dhcp_dns_btn_->on_click = [this]() { reset_dns_dhcp(); };
+        dns_row->add_child(dns_input_);
+        dns_row->add_child(save_dns_btn_);
+        dns_row->add_child(dhcp_dns_btn_);
+        dns_body->add_child(dns_row);
+
+        auto *hosts_hdr = new ui::Row();
+        hosts_hdr->set_main_align(ui::MainAlign::SpaceBetween);
+        hosts_hdr->set_cross_align(ui::Align::Center);
+        hosts_hdr_lbl_ = new ui::Label("", ui::TextStyle::Caption);
+        hosts_hdr_lbl_->set_secondary(true);
         add_host_btn_ = new ui::Button("", ui::ButtonVariant::Standard);
         add_host_btn_->on_click = [this]() { open_hosts_dialog(); };
-        dns_card_->set_trailing(add_host_btn_);
-        col->add_child(dns_card_);
+        hosts_hdr->add_child(hosts_hdr_lbl_);
+        hosts_hdr->add_child(add_host_btn_);
+        dns_body->add_child(hosts_hdr);
+
+        hosts_list_col_ = new ui::Column();
+        hosts_list_col_->set_gap(4);
+        hosts_list_col_->set_cross_align(ui::Align::Stretch);
+        dns_body->add_child(hosts_list_col_);
+        col->add_child(dns_exp_);
 
         sec_fw_ = new SectionHeader("");
         col->add_child(sec_fw_);
@@ -125,7 +157,7 @@ class NetworkPage : public SettingsPage {
 
         ifaces_exp_->body()->clear_children();
         ifaces_exp_->set_summary_pill(
-            s.online ? loc_str("Online", "Conectado") : loc_str("Offline", "Sin red"),
+            s.online ? tr("settings.core.online") : tr("settings.net.offline"),
             s.online ? PillTone::Success : PillTone::Neutral);
 
         for (size_t i = 0; i < s.ifaces.size(); i++) {
@@ -151,34 +183,94 @@ class NetworkPage : public SettingsPage {
             row->add_child(info);
 
             if (!n.is_loopback) {
+                auto *if_btns = new ui::Row();
+                if_btns->set_gap(6);
                 ui::String if_copy = n.name;
-                auto *ren = new ui::Button(loc_str("Renew", "Renovar"), ui::ButtonVariant::Standard);
+                bool is_up = n.admin_up;
+                auto *tog = new ui::Button(
+                    is_up ? tr("settings.dev.disable") : tr("settings.dev.enable"),
+                    ui::ButtonVariant::Standard);
+                tog->on_click = [this, if_copy, is_up]() {
+                    ui::String msg;
+                    bool ok = send_net_control(is_up ? "DOWN" : "UP", if_copy.c_str(),
+                                               ctx_ ? ctx_->config : nullptr, NetworkPaths(),
+                                               true, &msg);
+                    if (ctx_ && ctx_->show_toast) {
+                        ctx_->show_toast(
+                            msg.empty()
+                                ? (is_up ? tr("settings.dev.interface_disabled")
+                                         : tr("settings.dev.interface_enabled"))
+                                : msg.c_str(),
+                            !ok, nullptr);
+                    }
+                    on_refresh();
+                };
+                auto *ren = new ui::Button(tr("settings.dev.renew"), ui::ButtonVariant::Standard);
                 ren->on_click = [this, if_copy]() {
                     ui::String msg;
                     bool ok = send_net_control("RENEW", if_copy.c_str(),
                                                ctx_ ? ctx_->config : nullptr, NetworkPaths(),
                                                true, &msg);
                     if (ctx_ && ctx_->show_toast) {
-                        ctx_->show_toast(msg.empty() ? loc_str("DHCP renew sent", "DHCP renovado")
+                        ctx_->show_toast(msg.empty() ? tr("settings.dev.dhcp_renew_sent")
                                                      : msg.c_str(),
                                          !ok, nullptr);
                     }
                 };
-                row->add_child(ren);
+                if_btns->add_child(tog);
+                if_btns->add_child(ren);
+                row->add_child(if_btns);
             }
             ifaces_exp_->body()->add_child(row);
         }
 
-        if (dns_card_) {
+        if (dns_exp_) {
             ui::String ns_str;
             for (size_t i = 0; i < s.nameservers.size(); i++) {
                 if (i > 0) ns_str.append(", ");
                 ns_str.append(s.nameservers[i]);
             }
+            if (dns_input_) {
+                dns_input_->set_text(ns_str.c_str());
+            }
+            bool manual_dns = is_manual_dns_active(ctx_ ? ctx_->config : nullptr, NetworkPaths());
+            dns_exp_->set_summary_pill(
+                manual_dns ? tr("settings.dev.manual") : tr("settings.dev.dhcp"),
+                manual_dns ? PillTone::Accent : PillTone::Neutral);
             ui::String sub = ui::String::format(
                 "DNS: %s · %zu %s", ns_str.empty() ? "-" : ns_str.c_str(),
-                s.hosts.size(), loc_str("hosts entries", "entradas en hosts"));
-            dns_card_->set_subtitle(sub.c_str());
+                s.hosts.size(), tr("settings.dev.hosts_entries"));
+            dns_exp_->set_subtitle(sub.c_str());
+        }
+        if (hosts_list_col_) {
+            hosts_list_col_->clear_children();
+            for (size_t i = 0; i < s.hosts.size(); i++) {
+                const HostEntry &he = s.hosts[i];
+                auto *hrow = new ui::Row();
+                hrow->set_main_align(ui::MainAlign::SpaceBetween);
+                hrow->set_cross_align(ui::Align::Center);
+                hrow->set_gap(8);
+                ui::String line = ui::String::format("%s  ->  %s", he.ip.c_str(), he.names.c_str());
+                hrow->add_child(new ui::Label(line.c_str(), ui::TextStyle::Caption));
+                ui::String ip_copy = he.ip;
+                ui::String names_copy = he.names;
+                auto *rm = new ui::Button(tr("settings.dev.remove"), ui::ButtonVariant::Subtle);
+                rm->on_click = [this, ip_copy, names_copy]() {
+                    ui::String err;
+                    bool ok = remove_hosts_entry(ip_copy.c_str(), names_copy.c_str(),
+                                                 ctx_ ? ctx_->config : nullptr, NetworkPaths(),
+                                                 &err);
+                    if (ctx_ && ctx_->show_toast) {
+                        ctx_->show_toast(
+                            ok ? tr("settings.dev.removed_etc_hosts_entry")
+                               : err.c_str(),
+                            !ok, nullptr);
+                    }
+                    if (ok) on_refresh();
+                };
+                hrow->add_child(rm);
+                hosts_list_col_->add_child(hrow);
+            }
         }
 
         if (fw_exp_ && fw_status_lbl_) {
@@ -187,8 +279,8 @@ class NetworkPage : public SettingsPage {
                                           true, &fw_out);
             bool active = ok && strstr(fw_out.c_str(), "empty") == nullptr;
             fw_exp_->set_summary_pill(
-                active ? loc_str("nftables", "nftables")
-                       : (ok ? loc_str("Empty", "Vacío") : loc_str("Host", "Host")),
+                active ? tr("settings.dev.nftables")
+                       : (ok ? tr("settings.dev.empty") : tr("settings.sys.host")),
                 active ? PillTone::Success : (ok ? PillTone::Warning : PillTone::Neutral));
             fw_status_lbl_->set_text(fw_out.c_str());
         }
@@ -256,7 +348,7 @@ class NetworkPage : public SettingsPage {
     ui::Widget *find_setting_widget(const char *setting_id) override {
         if (!setting_id) return nullptr;
         if (strcmp(setting_id, "net.interfaces") == 0) return ifaces_exp_;
-        if (strcmp(setting_id, "net.dns") == 0) return dns_card_;
+        if (strcmp(setting_id, "net.dns") == 0) return dns_exp_;
         if (strcmp(setting_id, "net.firewall") == 0) return fw_exp_;
         if (strcmp(setting_id, "net.diagnostics") == 0) return diag_card_;
         return nullptr;
@@ -266,8 +358,8 @@ class NetworkPage : public SettingsPage {
         if (!setting_id) return;
         if (strcmp(setting_id, "net.interfaces") == 0 && ifaces_exp_) {
             ifaces_exp_->set_highlight(strength);
-        } else if (strcmp(setting_id, "net.dns") == 0 && dns_card_) {
-            dns_card_->set_highlight(strength);
+        } else if (strcmp(setting_id, "net.dns") == 0 && dns_exp_) {
+            dns_exp_->set_highlight(strength);
         } else if (strcmp(setting_id, "net.firewall") == 0 && fw_exp_) {
             fw_exp_->set_highlight(strength);
         } else if (strcmp(setting_id, "net.diagnostics") == 0 && diag_card_) {
@@ -277,24 +369,24 @@ class NetworkPage : public SettingsPage {
 
     void refresh_locale() override {
         if (!sec_ifaces_) return;
-        sec_ifaces_->set_title(loc_str("Network Interfaces", "Interfaces de red"));
-        ifaces_exp_->set_title(loc_str("Adapters & DHCP Leases", "Adaptadores y DHCP"));
+        sec_ifaces_->set_title(tr("settings.dev.network_interfaces"));
+        ifaces_exp_->set_title(tr("settings.dev.adapters_dhcp_leases"));
         ifaces_exp_->set_subtitle(
-            loc_str("Live readout from /run/net and DHCP leases",
-                    "Lectura en vivo desde /run/net y concesiones DHCP"));
-        sec_dns_->set_title(loc_str("DNS & Hosts", "DNS y archivo hosts"));
-        dns_card_->set_title(loc_str("Resolvers & Static Hosts", "Servidores DNS y hosts"));
-        if (add_host_btn_) add_host_btn_->set_label(loc_str("Add host", "Agregar host"));
-        sec_fw_->set_title(loc_str("Firewall", "Firewall"));
-        fw_exp_->set_title(loc_str("Packet Filter (fwctl)", "Filtro de paquetes (fwctl)"));
-        fw_exp_->set_subtitle(loc_str("Default policy: drop unsolicited incoming, allow outgoing",
-                                      "Política base: bloquear entrantes, permitir salientes"));
-        if (fw_apply_btn_) fw_apply_btn_->set_label(loc_str("Apply default", "Aplicar base"));
-        if (fw_flush_btn_) fw_flush_btn_->set_label(loc_str("Flush", "Limpiar"));
-        sec_diag_->set_title(loc_str("Diagnostics", "Diagnóstico"));
-        diag_card_->set_title(loc_str("Connectivity Check", "Comprobar conectividad"));
-        diag_card_->set_subtitle(loc_str("Run Ping or DNS resolution against a host",
-                                         "Ejecutar Ping o consulta DNS sobre un destino"));
+            tr("settings.dev.live_readout_from_run_net_and_dhcp_l"));
+        sec_dns_->set_title(tr("settings.dev.dns_hosts"));
+        dns_exp_->set_title(tr("settings.dev.resolvers_static_hosts"));
+        if (save_dns_btn_) save_dns_btn_->set_label(tr("settings.dev.save_dns"));
+        if (dhcp_dns_btn_) dhcp_dns_btn_->set_label(tr("settings.dev.use_dhcp"));
+        if (hosts_hdr_lbl_) hosts_hdr_lbl_->set_text("/etc/hosts");
+        if (add_host_btn_) add_host_btn_->set_label(tr("settings.dev.add_host"));
+        sec_fw_->set_title(tr("settings.dev.firewall"));
+        fw_exp_->set_title(tr("settings.dev.packet_filter_fwctl"));
+        fw_exp_->set_subtitle(tr("settings.dev.default_policy_drop_unsolicited_inco"));
+        if (fw_apply_btn_) fw_apply_btn_->set_label(tr("settings.dev.apply_default"));
+        if (fw_flush_btn_) fw_flush_btn_->set_label(tr("settings.dev.flush"));
+        sec_diag_->set_title(tr("settings.dev.diagnostics"));
+        diag_card_->set_title(tr("settings.dev.connectivity_check"));
+        diag_card_->set_subtitle(tr("settings.dev.run_ping_or_dns_resolution_against_a"));
         on_refresh();
     }
 
@@ -310,7 +402,7 @@ class NetworkPage : public SettingsPage {
 
     void run_diag(DiagnosticKind kind) {
         if (!diag_input_ || !diag_out_lbl_) return;
-        diag_out_lbl_->set_text(loc_str("Running diagnostic...", "Ejecutando diagnóstico..."));
+        diag_out_lbl_->set_text(tr("settings.dev.running_diagnostic"));
         diag_out_lbl_->set_visible(true);
         diag_out_lbl_->invalidate_layout();
         start_network_diagnostic_async(
@@ -322,11 +414,46 @@ class NetworkPage : public SettingsPage {
                     diag_out_lbl_->invalidate_layout();
                 }
                 if (ctx_ && ctx_->show_toast) {
-                    ctx_->show_toast(ok ? loc_str("Diagnostic succeeded", "Diagnóstico exitoso")
-                                        : loc_str("Diagnostic failed", "Falló el diagnóstico"),
+                    ctx_->show_toast(ok ? tr("settings.dev.diagnostic_succeeded")
+                                        : tr("settings.dev.diagnostic_failed"),
                                      !ok, nullptr);
                 }
             });
+    }
+
+    void save_dns_servers() {
+        if (!dns_input_) return;
+        ui::Vec<ui::String> servers;
+        const char *p = dns_input_->text().c_str();
+        while (*p) {
+            while (*p == ' ' || *p == '\t' || *p == ',' || *p == ';') p++;
+            if (!*p) break;
+            const char *st = p;
+            while (*p && *p != ' ' && *p != '\t' && *p != ',' && *p != ';') p++;
+            if (p > st) {
+                servers.push_back(ui::String(st, static_cast<size_t>(p - st)));
+            }
+        }
+        ui::String err;
+        bool ok = save_resolv_nameservers(servers, ctx_ ? ctx_->config : nullptr, NetworkPaths(), &err);
+        if (ctx_ && ctx_->show_toast) {
+            ctx_->show_toast(
+                ok ? tr("settings.dev.custom_dns_servers_saved") : err.c_str(),
+                !ok, nullptr);
+        }
+        if (ok) on_refresh();
+    }
+
+    void reset_dns_dhcp() {
+        ui::String err;
+        bool ok = restore_dhcp_dns(ctx_ ? ctx_->config : nullptr, NetworkPaths(), &err);
+        if (ctx_ && ctx_->show_toast) {
+            ctx_->show_toast(
+                ok ? tr("settings.dev.restored_automatic_dhcp_dns")
+                   : err.c_str(),
+                !ok, nullptr);
+        }
+        if (ok) on_refresh();
     }
 
     void open_hosts_dialog() {
@@ -338,26 +465,39 @@ class NetworkPage : public SettingsPage {
             body->set_cross_align(ui::Align::Stretch);
             host_ip_input_ = new ui::TextBox("127.0.0.1");
             host_name_input_ = new ui::TextBox("devbox.local");
+            host_err_lbl_ = new ui::Label("", ui::TextStyle::Caption);
+            host_err_lbl_->set_color(ui::active_theme().danger);
+            host_err_lbl_->set_visible(false);
             body->add_child(host_ip_input_);
             body->add_child(host_name_input_);
+            body->add_child(host_err_lbl_);
             hosts_dialog_->set_content(body);
         }
-        hosts_dialog_->set_title(loc_str("Add /etc/hosts entry", "Agregar entrada en /etc/hosts"));
-        hosts_dialog_->set_buttons(loc_str("Add", "Agregar"), loc_str("Cancel", "Cancelar"));
+        hosts_dialog_->set_title(tr("settings.dev.add_etc_hosts_entry"));
+        hosts_dialog_->set_buttons(tr("settings.dev.add"), tr("settings.core.cancel"));
         host_ip_input_->set_text("");
         host_name_input_->set_text("");
+        if (host_err_lbl_) host_err_lbl_->set_visible(false);
         hosts_dialog_->on_result = [this](ui::DialogResult res) {
             if (res != ui::DialogResult::Primary) return;
             ui::String err;
             if (!add_hosts_entry(host_ip_input_->text().c_str(),
                                  host_name_input_->text().c_str(),
                                  ctx_ ? ctx_->config : nullptr, NetworkPaths(), &err)) {
-                if (ctx_ && ctx_->show_toast) ctx_->show_toast(err.c_str(), true, nullptr);
+                if (host_err_lbl_) {
+                    host_err_lbl_->set_text(err.c_str());
+                    host_err_lbl_->set_color(ui::active_theme().danger);
+                    host_err_lbl_->set_visible(true);
+                }
+                if (ctx_ && ctx_->host) {
+                    hosts_dialog_->show(ctx_->host);
+                    ctx_->host->set_focus(host_ip_input_, true);
+                }
                 return;
             }
             on_refresh();
             if (ctx_ && ctx_->show_toast) {
-                ctx_->show_toast(loc_str("Added /etc/hosts entry", "Entrada guardada en hosts"),
+                ctx_->show_toast(tr("settings.dev.added_etc_hosts_entry"),
                                  false, nullptr);
             }
         };
@@ -369,8 +509,13 @@ class NetworkPage : public SettingsPage {
     SectionHeader *sec_ifaces_ = nullptr;
     ExpanderCard *ifaces_exp_ = nullptr;
     SectionHeader *sec_dns_ = nullptr;
-    SettingCard *dns_card_ = nullptr;
+    ExpanderCard *dns_exp_ = nullptr;
+    ui::TextBox *dns_input_ = nullptr;
+    ui::Button *save_dns_btn_ = nullptr;
+    ui::Button *dhcp_dns_btn_ = nullptr;
+    ui::Label *hosts_hdr_lbl_ = nullptr;
     ui::Button *add_host_btn_ = nullptr;
+    ui::Column *hosts_list_col_ = nullptr;
     SectionHeader *sec_fw_ = nullptr;
     ExpanderCard *fw_exp_ = nullptr;
     ui::Button *fw_apply_btn_ = nullptr;
@@ -386,6 +531,7 @@ class NetworkPage : public SettingsPage {
     ui::Dialog *hosts_dialog_ = nullptr;
     ui::TextBox *host_ip_input_ = nullptr;
     ui::TextBox *host_name_input_ = nullptr;
+    ui::Label *host_err_lbl_ = nullptr;
     AsyncNetworkDiagTask diag_task_;
 };
 
@@ -423,7 +569,7 @@ class DevicesInputPage : public SettingsPage {
             persist_input();
             if (ctx_ && ctx_->show_toast) {
                 ui::String msg = ui::String::format("%s: %s",
-                                                    loc_str("Keymap applied", "Mapa aplicado"),
+                                                    tr("settings.dev.keymap_applied"),
                                                     state_.active_keymap.c_str());
                 ctx_->show_toast(msg.c_str(), false, nullptr);
             }
@@ -547,16 +693,63 @@ class DevicesInputPage : public SettingsPage {
         }
         {
             SearchItem it;
+            it.setting_id = "input.repeat";
+            it.page_id = "devices";
+            it.icon = "sliders";
+            it.title_en = "Keyboard Repeat Rate & Delay";
+            it.title_es = "Velocidad y retardo de repetición";
+            it.desc_en = "Tune key repeat speed (cps) and initial delay (ms)";
+            it.desc_es = "Ajustar velocidad (cps) y espera inicial de repetición (ms)";
+            it.category_en = "Devices & Input";
+            it.category_es = "Dispositivos y entrada";
+            it.keywords = "repeat rate delay keyboard typing speed repeticion retardo teclado";
+            it.value_provider = [this]() {
+                const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+                InputSettingsState st = load_input_state(cfg);
+                return ui::String::format("%d cps / %d ms", st.repeat_rate_cps, st.repeat_delay_ms);
+            };
+            index.add(ui::move(it));
+        }
+        {
+            SearchItem it;
             it.setting_id = "input.devices";
             it.page_id = "devices";
             it.icon = "desktop";
             it.title_en = "Input Devices (/dev/input/event*)";
             it.title_es = "Dispositivos de entrada (/dev/input)";
-            it.desc_en = "Detected keyboards, mice, touchpads, USB drives, and kernel modules";
-            it.desc_es = "Teclados, ratones, touchpads, USB y módulos del kernel";
+            it.desc_en = "Detected keyboards, mice, and touchpads from sysfs";
+            it.desc_es = "Teclados, ratones y paneles táctiles detectados";
             it.category_en = "Devices & Input";
             it.category_es = "Dispositivos y entrada";
-            it.keywords = "input event mouse touchpad usb modules drivers lsinput lsmod";
+            it.keywords = "input event mouse touchpad lsinput";
+            index.add(ui::move(it));
+        }
+        {
+            SearchItem it;
+            it.setting_id = "input.usb";
+            it.page_id = "devices";
+            it.icon = "folder";
+            it.title_en = "Removable USB Drives";
+            it.title_es = "Unidades USB extraíbles";
+            it.desc_en = "View and safely eject removable storage mounted under /media";
+            it.desc_es = "Ver y expulsar unidades extraíbles montadas en /media";
+            it.category_en = "Devices & Input";
+            it.category_es = "Dispositivos y entrada";
+            it.keywords = "usb drive removable storage media eject expulsar pendrive";
+            index.add(ui::move(it));
+        }
+        {
+            SearchItem it;
+            it.setting_id = "input.modules";
+            it.page_id = "devices";
+            it.icon = "info";
+            it.title_en = "Loaded Kernel Modules";
+            it.title_es = "Módulos del kernel cargados";
+            it.desc_en = "Inspect live Linux kernel drivers from /proc/modules";
+            it.desc_es = "Ver controladores del kernel cargados en /proc/modules";
+            it.category_en = "Devices & Input";
+            it.category_es = "Dispositivos y entrada";
+            it.keywords = "kernel modules drivers lsmod /proc/modules modulos controladores";
             index.add(ui::move(it));
         }
     }
@@ -564,7 +757,10 @@ class DevicesInputPage : public SettingsPage {
     ui::Widget *find_setting_widget(const char *setting_id) override {
         if (!setting_id) return nullptr;
         if (strcmp(setting_id, "input.keymap") == 0) return keymap_card_;
+        if (strcmp(setting_id, "input.repeat") == 0) return repeat_rate_card_;
         if (strcmp(setting_id, "input.devices") == 0) return devices_exp_;
+        if (strcmp(setting_id, "input.usb") == 0) return usb_exp_;
+        if (strcmp(setting_id, "input.modules") == 0) return modules_exp_;
         return nullptr;
     }
 
@@ -572,40 +768,38 @@ class DevicesInputPage : public SettingsPage {
         if (!setting_id) return;
         if (strcmp(setting_id, "input.keymap") == 0 && keymap_card_) {
             keymap_card_->set_highlight(strength);
+        } else if (strcmp(setting_id, "input.repeat") == 0 && repeat_rate_card_) {
+            repeat_rate_card_->set_highlight(strength);
         } else if (strcmp(setting_id, "input.devices") == 0 && devices_exp_) {
             devices_exp_->set_highlight(strength);
+        } else if (strcmp(setting_id, "input.usb") == 0 && usb_exp_) {
+            usb_exp_->set_highlight(strength);
+        } else if (strcmp(setting_id, "input.modules") == 0 && modules_exp_) {
+            modules_exp_->set_highlight(strength);
         }
     }
 
     void refresh_locale() override {
         if (!sec_kbd_) return;
-        sec_kbd_->set_title(loc_str("Keyboard & Typing", "Teclado y escritura"));
-        keymap_card_->set_title(loc_str("Keyboard Layout", "Distribución de teclado"));
-        keymap_card_->set_subtitle(loc_str("/usr/share/keymaps + /etc/keymap (loadkeys)",
-                                           "/usr/share/keymaps + /etc/keymap (loadkeys)"));
-        repeat_rate_card_->set_title(loc_str("Repeat Rate", "Velocidad de repetición"));
-        repeat_rate_card_->set_subtitle(loc_str("Characters per second while holding a key",
-                                                "Caracteres por segundo al mantener una tecla"));
-        repeat_delay_card_->set_title(loc_str("Repeat Delay", "Retardo de repetición"));
-        repeat_delay_card_->set_subtitle(loc_str("Wait before key repeat begins (ms)",
-                                                 "Espera antes de iniciar la repetición (ms)"));
-        test_card_->set_title(loc_str("Live Typing Test", "Prueba de escritura"));
-        test_card_->set_subtitle(loc_str("Verify characters and repeat responsiveness",
-                                         "Comprobá caracteres y respuesta de repetición"));
+        sec_kbd_->set_title(tr("settings.dev.keyboard_typing"));
+        keymap_card_->set_title(tr("settings.dev.keyboard_layout"));
+        keymap_card_->set_subtitle(tr("settings.dev.usr_share_keymaps_etc_keymap_loadkey"));
+        repeat_rate_card_->set_title(tr("settings.dev.repeat_rate"));
+        repeat_rate_card_->set_subtitle(tr("settings.dev.characters_per_second_while_holding"));
+        repeat_delay_card_->set_title(tr("settings.dev.repeat_delay"));
+        repeat_delay_card_->set_subtitle(tr("settings.dev.wait_before_key_repeat_begins_ms"));
+        test_card_->set_title(tr("settings.dev.live_typing_test"));
+        test_card_->set_subtitle(tr("settings.dev.verify_characters_and_repeat_respons"));
         if (typing_box_) {
-            typing_box_->set_placeholder(loc_str("Type here to test...", "Escribí acá para probar..."));
+            typing_box_->set_placeholder(tr("settings.dev.type_here_to_test"));
         }
-        sec_hw_->set_title(loc_str("Connected Hardware & Kernel Modules",
-                                   "Hardware conectado y módulos del kernel"));
-        devices_exp_->set_title(loc_str("Input Devices (evdev)", "Dispositivos de entrada (evdev)"));
-        devices_exp_->set_subtitle(loc_str("Classified from /sys/class/input/event*",
-                                           "Clasificados desde /sys/class/input/event*"));
-        usb_exp_->set_title(loc_str("Removable USB Drives", "Unidades USB extraíbles"));
-        usb_exp_->set_subtitle(loc_str("Auto-mounted under /media/*",
-                                       "Montadas automáticamente en /media/*"));
-        modules_exp_->set_title(loc_str("Loaded Kernel Modules", "Módulos del kernel cargados"));
-        modules_exp_->set_subtitle(loc_str("Live list from /proc/modules",
-                                           "Lista en vivo de /proc/modules"));
+        sec_hw_->set_title(tr("settings.dev.connected_hardware_kernel_modules"));
+        devices_exp_->set_title(tr("settings.dev.input_devices_evdev"));
+        devices_exp_->set_subtitle(tr("settings.dev.classified_from_sys_class_input_even"));
+        usb_exp_->set_title(tr("settings.dev.removable_usb_drives"));
+        usb_exp_->set_subtitle(tr("settings.dev.auto_mounted_under_media"));
+        modules_exp_->set_title(tr("settings.dev.loaded_kernel_modules"));
+        modules_exp_->set_subtitle(tr("settings.dev.live_list_from_proc_modules"));
         on_refresh();
     }
 
@@ -621,8 +815,7 @@ class DevicesInputPage : public SettingsPage {
         devices_exp_->set_summary_pill(ui::String::format("%zu", devs.size()).c_str(),
                                        devs.empty() ? PillTone::Neutral : PillTone::Success);
         if (devs.empty()) {
-            auto *lbl = new ui::Label(loc_str("No sysfs input event nodes readable",
-                                              "Sin nodos evdev legibles en sysfs"),
+            auto *lbl = new ui::Label(tr("settings.dev.no_sysfs_input_event_nodes_readable"),
                                       ui::TextStyle::Caption);
             lbl->set_secondary(true);
             devices_exp_->body()->add_child(lbl);
@@ -640,6 +833,14 @@ class DevicesInputPage : public SettingsPage {
                                           PillTone::Neutral, true, false));
             devices_exp_->body()->add_child(row);
         }
+        if (devs.size() > limit) {
+            ui::String trunc = ui::String::format(
+                tr("settings.dev.showing_zu_of_zu_input_devices"),
+                limit, devs.size());
+            auto *tlbl = new ui::Label(trunc.c_str(), ui::TextStyle::Caption);
+            tlbl->set_secondary(true);
+            devices_exp_->body()->add_child(tlbl);
+        }
     }
 
     void populate_usb() {
@@ -649,8 +850,7 @@ class DevicesInputPage : public SettingsPage {
         usb_exp_->set_summary_pill(ui::String::format("%d", st.removable_count).c_str(),
                                    st.removable_count > 0 ? PillTone::Accent : PillTone::Neutral);
         if (st.removable_count == 0) {
-            auto *lbl = new ui::Label(loc_str("No removable USB drives mounted in /media",
-                                              "No hay unidades USB montadas en /media"),
+            auto *lbl = new ui::Label(tr("settings.dev.no_removable_usb_drives_mounted_in_m"),
                                       ui::TextStyle::Caption);
             lbl->set_secondary(true);
             usb_exp_->body()->add_child(lbl);
@@ -666,13 +866,13 @@ class DevicesInputPage : public SettingsPage {
                                               m.fs_type.c_str());
             row->add_child(new ui::Label(t.c_str(), ui::TextStyle::Caption));
             ui::String mp = m.mountpoint;
-            auto *ej = new ui::Button(loc_str("Eject", "Expulsar"), ui::ButtonVariant::Standard);
+            auto *ej = new ui::Button(tr("settings.sys.eject"), ui::ButtonVariant::Standard);
             ej->on_click = [this, ej, mp]() {
                 ui::String err;
                 if (eject_removable_mount(mp.c_str(), ctx_ ? ctx_->config : nullptr,
                                           StoragePaths(), true, &err)) {
                     ej->set_enabled(false);
-                    ej->set_label(loc_str("Ejected", "Expulsado"));
+                    ej->set_label(tr("settings.sys.ejected"));
                 } else if (ctx_ && ctx_->show_toast) {
                     ctx_->show_toast(err.c_str(), true, nullptr);
                 }
@@ -689,8 +889,7 @@ class DevicesInputPage : public SettingsPage {
         modules_exp_->set_summary_pill(ui::String::format("%zu", mods.size()).c_str(),
                                        PillTone::Neutral);
         if (mods.empty()) {
-            auto *lbl = new ui::Label(loc_str("No loadable kernel modules active",
-                                              "Sin módulos cargables activos"),
+            auto *lbl = new ui::Label(tr("settings.dev.no_loadable_kernel_modules_active"),
                                       ui::TextStyle::Caption);
             lbl->set_secondary(true);
             modules_exp_->body()->add_child(lbl);
@@ -704,6 +903,14 @@ class DevicesInputPage : public SettingsPage {
             auto *lbl = new ui::Label(line.c_str(), ui::TextStyle::Caption);
             lbl->set_secondary(true);
             modules_exp_->body()->add_child(lbl);
+        }
+        if (mods.size() > limit) {
+            ui::String trunc = ui::String::format(
+                tr("settings.dev.showing_zu_of_zu_loaded_modules"),
+                limit, mods.size());
+            auto *tlbl = new ui::Label(trunc.c_str(), ui::TextStyle::Caption);
+            tlbl->set_secondary(true);
+            modules_exp_->body()->add_child(tlbl);
         }
     }
 
@@ -761,8 +968,8 @@ class AppsNotifyPage : public SettingsPage {
             if (suppress_) return;
             set_dnd_enabled(on, ctx_ ? ctx_->config : nullptr);
             if (ctx_ && ctx_->show_toast) {
-                ctx_->show_toast(on ? loc_str("Do Not Disturb enabled", "No molestar activado")
-                                    : loc_str("Do Not Disturb disabled", "No molestar desactivado"),
+                ctx_->show_toast(on ? tr("settings.dev.do_not_disturb_enabled")
+                                    : tr("settings.dev.do_not_disturb_disabled"),
                                  false, nullptr);
             }
         };
@@ -779,18 +986,15 @@ class AppsNotifyPage : public SettingsPage {
             ui::String resp;
             const ConfigStore *cfg = ctx_ ? ctx_->config : nullptr;
             bool ok = send_test_notification(
-                loc_str("Brisa Settings", "Configuración de Brisa"),
-                loc_str("Test desktop notification from Apps & Notifications",
-                        "Notificación de prueba desde Configuración"),
+                tr("settings.common.app_title"),
+                tr("settings.dev.test_desktop_notification_from_apps"),
                 cfg, AppsNotifyPaths(), &resp);
             on_refresh();
             if (ctx_ && ctx_->show_toast) {
                 ctx_->show_toast(
-                    ok ? loc_str("Notification sent to desktop",
-                                 "Notificación enviada al escritorio")
+                    ok ? tr("settings.dev.notification_sent_to_desktop")
                        : (resp.empty()
-                              ? loc_str("notify.sock offline (desktop-shell inactive)",
-                                        "notify.sock sin conexión (desktop-shell inactivo)")
+                              ? tr("settings.dev.notify_sock_offline_desktop_shell_in")
                               : resp.c_str()),
                     !ok, nullptr);
             }
@@ -802,10 +1006,9 @@ class AppsNotifyPage : public SettingsPage {
             bool ok = clear_desktop_notifications(cfg, AppsNotifyPaths(), &resp);
             on_refresh();
             if (ctx_ && ctx_->show_toast) {
-                ctx_->show_toast(ok ? loc_str("Cleared desktop notifications",
-                                              "Notificaciones limpiadas")
+                ctx_->show_toast(ok ? tr("settings.dev.cleared_desktop_notifications")
                                     : (resp.empty()
-                                           ? loc_str("notify.sock offline", "notify.sock sin conexión")
+                                           ? tr("settings.dev.notify_sock_offline")
                                            : resp.c_str()),
                                  !ok, nullptr);
             }
@@ -845,7 +1048,7 @@ class AppsNotifyPage : public SettingsPage {
                     ui::String::format("%d / %d", ns.unread_count, ns.total_count).c_str());
                 notify_pill_->set_tone(PillTone::Success);
             } else {
-                notify_pill_->set_text(loc_str("Offline", "Inactivo"));
+                notify_pill_->set_text(tr("settings.apps.offline"));
                 notify_pill_->set_tone(PillTone::Neutral);
             }
         }
@@ -883,7 +1086,7 @@ class AppsNotifyPage : public SettingsPage {
             ui::String id_copy = a.id;
             size_t row_idx = i;
             auto *pin_btn = new ui::Button(
-                a.pinned ? loc_str("Unpin", "Desfijar") : loc_str("Pin", "Fijar"),
+                a.pinned ? tr("settings.dev.unpin") : tr("settings.dev.pin"),
                 a.pinned ? ui::ButtonVariant::Accent : ui::ButtonVariant::Standard);
             pin_btn->on_click = [this, pin_btn, id_copy, row_idx]() {
                 if (row_idx >= app_pins_.size()) return;
@@ -893,14 +1096,14 @@ class AppsNotifyPage : public SettingsPage {
                     app_pins_[row_idx] = next_pin;
                     pin_btn->set_variant(next_pin ? ui::ButtonVariant::Accent
                                                   : ui::ButtonVariant::Standard);
-                    pin_btn->set_label(next_pin ? loc_str("Unpin", "Desfijar")
-                                                : loc_str("Pin", "Fijar"));
+                    pin_btn->set_label(next_pin ? tr("settings.dev.unpin")
+                                                : tr("settings.dev.pin"));
                 }
             };
 
             auto *desk_btn = new ui::Button(
-                a.desktop_icon ? loc_str("Desktop: On", "Escritorio: Sí")
-                               : loc_str("Desktop: Off", "Escritorio: No"),
+                a.desktop_icon ? tr("settings.dev.desktop_on")
+                               : tr("settings.dev.desktop_off"),
                 ui::ButtonVariant::Standard);
             desk_btn->on_click = [this, desk_btn, id_copy, row_idx]() {
                 if (row_idx >= app_desk_.size()) return;
@@ -908,8 +1111,8 @@ class AppsNotifyPage : public SettingsPage {
                 if (set_app_desktop_icon(id_copy.c_str(), next_desk,
                                          ctx_ ? ctx_->config : nullptr)) {
                     app_desk_[row_idx] = next_desk;
-                    desk_btn->set_label(next_desk ? loc_str("Desktop: On", "Escritorio: Sí")
-                                                  : loc_str("Desktop: Off", "Escritorio: No"));
+                    desk_btn->set_label(next_desk ? tr("settings.dev.desktop_on")
+                                                  : tr("settings.dev.desktop_off"));
                 }
             };
             btns->add_child(pin_btn);
@@ -926,8 +1129,47 @@ class AppsNotifyPage : public SettingsPage {
             auto *row = new ui::Row();
             row->set_main_align(ui::MainAlign::SpaceBetween);
             row->set_cross_align(ui::Align::Center);
+            row->set_gap(8);
             row->add_child(new ui::Label(assocs[i].target.c_str(), ui::TextStyle::Caption));
-            row->add_child(new StatusPill(assocs[i].app_name.c_str(), PillTone::Accent, false, false));
+
+            if (!apps.empty()) {
+                auto *combo = new ui::ComboBox();
+                combo->set_fixed_width(188);
+                int32_t sel_idx = 0;
+                for (size_t aidx = 0; aidx < apps.size(); aidx++) {
+                    const char *aname = (strcmp(lang, "es") == 0 && !apps[aidx].name_es.empty())
+                                            ? apps[aidx].name_es.c_str()
+                                            : apps[aidx].name.c_str();
+                    combo->add_item(aname);
+                    if (apps[aidx].id == assocs[i].app_id) {
+                        sel_idx = static_cast<int32_t>(aidx);
+                    }
+                }
+                combo->set_selected_index(sel_idx);
+                ui::String target_copy = assocs[i].target;
+                ui::Vec<ui::String> app_ids;
+                for (size_t aidx = 0; aidx < apps.size(); aidx++) {
+                    app_ids.push_back(apps[aidx].id);
+                }
+                combo->on_change = [this, target_copy, app_ids](int32_t idx) {
+                    if (idx < 0 || static_cast<size_t>(idx) >= app_ids.size()) return;
+                    const char *chosen_id = app_ids[static_cast<size_t>(idx)].c_str();
+                    bool ok = set_mime_default_app(target_copy.c_str(), chosen_id,
+                                                   ctx_ ? ctx_->config : nullptr);
+                    if (ctx_ && ctx_->show_toast) {
+                        ui::String msg = ui::String::format(
+                            "%s -> %s", target_copy.c_str(), chosen_id);
+                        ctx_->show_toast(
+                            ok ? msg.c_str()
+                               : tr("settings.dev.failed_to_update_association"),
+                            !ok, nullptr);
+                    }
+                };
+                row->add_child(combo);
+            } else {
+                row->add_child(
+                    new StatusPill(assocs[i].app_name.c_str(), PillTone::Accent, false, false));
+            }
             assoc_exp_->body()->add_child(row);
         }
     }
@@ -952,13 +1194,27 @@ class AppsNotifyPage : public SettingsPage {
             it.setting_id = "apps.installed";
             it.page_id = "apps";
             it.icon = "apps";
-            it.title_en = "Installed Apps, Pins & Associations";
-            it.title_es = "Apps instaladas, pines y asociaciones";
-            it.desc_en = "Pin apps to taskbar, toggle desktop icons, and inspect MIME handlers";
-            it.desc_es = "Fijar apps en la barra, iconos de escritorio y tipos MIME";
+            it.title_en = "Installed Apps & Pins";
+            it.title_es = "Apps instaladas y pines";
+            it.desc_en = "Pin apps to taskbar and toggle desktop icons";
+            it.desc_es = "Fijar apps en la barra e iconos de escritorio";
             it.category_en = "Apps & Notifications";
             it.category_es = "Aplicaciones y notificaciones";
-            it.keywords = "apps installed taskbar pin desktop icon mime associations aplicaciones";
+            it.keywords = "apps installed taskbar pin desktop icon aplicaciones";
+            index.add(ui::move(it));
+        }
+        {
+            SearchItem it;
+            it.setting_id = "apps.associations";
+            it.page_id = "apps";
+            it.icon = "file";
+            it.title_en = "Default File & MIME Handlers";
+            it.title_es = "Asociaciones de archivo y MIME";
+            it.desc_en = "Choose default applications for MIME types and file extensions";
+            it.desc_es = "Elegir aplicaciones predeterminadas para MIME y extensiones";
+            it.category_en = "Apps & Notifications";
+            it.category_es = "Aplicaciones y notificaciones";
+            it.keywords = "mime file associations default app handler extension asociaciones";
             index.add(ui::move(it));
         }
     }
@@ -967,6 +1223,7 @@ class AppsNotifyPage : public SettingsPage {
         if (!setting_id) return nullptr;
         if (strcmp(setting_id, "apps.notifications") == 0) return dnd_card_;
         if (strcmp(setting_id, "apps.installed") == 0) return apps_exp_;
+        if (strcmp(setting_id, "apps.associations") == 0) return assoc_exp_;
         return nullptr;
     }
 
@@ -976,36 +1233,30 @@ class AppsNotifyPage : public SettingsPage {
             dnd_card_->set_highlight(strength);
         } else if (strcmp(setting_id, "apps.installed") == 0 && apps_exp_) {
             apps_exp_->set_highlight(strength);
+        } else if (strcmp(setting_id, "apps.associations") == 0 && assoc_exp_) {
+            assoc_exp_->set_highlight(strength);
         }
     }
 
     void refresh_locale() override {
         if (!sec_notify_) return;
-        sec_notify_->set_title(loc_str("Notifications", "Notificaciones"));
-        dnd_card_->set_title(loc_str("Do Not Disturb", "No molestar"));
+        sec_notify_->set_title(tr("settings.dev.notifications"));
+        dnd_card_->set_title(tr("settings.dev.do_not_disturb"));
         dnd_card_->set_subtitle(
-            loc_str("Silence non-critical desktop popups cleanly",
-                    "Silenciar ventanas emergentes no críticas"));
-        notify_ctl_card_->set_title(loc_str("Notification Center (notify.sock)",
-                                            "Centro de notificaciones (notify.sock)"));
+            tr("settings.dev.silence_non_critical_desktop_popups"));
+        notify_ctl_card_->set_title(tr("settings.dev.notification_center_notify_sock"));
         notify_ctl_card_->set_subtitle(
-            loc_str("Send a live test notification or clear desktop alerts",
-                    "Enviar una notificación de prueba o limpiar alertas"));
-        if (test_toast_btn_) test_toast_btn_->set_label(loc_str("Test alert", "Probar alerta"));
-        if (clear_notify_btn_) clear_notify_btn_->set_label(loc_str("Clear all", "Limpiar"));
+            tr("settings.dev.send_a_live_test_notification_or_cle"));
+        if (test_toast_btn_) test_toast_btn_->set_label(tr("settings.dev.test_alert"));
+        if (clear_notify_btn_) clear_notify_btn_->set_label(tr("settings.dev.clear_all"));
 
-        sec_apps_->set_title(loc_str("Apps & File Associations",
-                                     "Aplicaciones y asociaciones de archivo"));
-        apps_exp_->set_title(loc_str("Registered Applications (.app)",
-                                     "Aplicaciones registradas (.app)"));
+        sec_apps_->set_title(tr("settings.dev.apps_file_associations"));
+        apps_exp_->set_title(tr("settings.dev.registered_applications_app"));
         apps_exp_->set_subtitle(
-            loc_str("Manage taskbar pins and desktop icon visibility",
-                    "Gestionar pines en barra de tareas e iconos del escritorio"));
-        assoc_exp_->set_title(loc_str("Default File & MIME Handlers",
-                                      "Asociaciones MIME y extensiones"));
+            tr("settings.dev.manage_taskbar_pins_and_desktop_icon"));
+        assoc_exp_->set_title(tr("settings.dev.default_file_mime_handlers"));
         assoc_exp_->set_subtitle(
-            loc_str("Resolved from .app descriptors and ConfigStore",
-                    "Resuelto desde descriptores .app y ConfigStore"));
+            tr("settings.dev.resolved_from_app_descriptors_and_co"));
         on_refresh();
     }
 

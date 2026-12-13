@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout settings
+        uses: actions/checkout@v7
+        with:
+          path: brisa-apps/settings
+
+      - name: Checkout brisaos (OS SDK & libui)
+        id: sdk
+        env:
+          BRISA_OS_TOKEN: ${{ secrets.BRISA_OS_TOKEN }}
+        run: |
+          if [ -z "$BRISA_OS_TOKEN" ]; then
+            echo "BRISA_OS_TOKEN secret is not set; skipping private brisaos SDK checkout."
+            echo "has_os=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git clone --depth 1 "https://x-access-token:${BRISA_OS_TOKEN}@github.com/brisaos/brisaos.git" os
+          echo "has_os=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install build dependencies
+        if: steps.sdk.outputs.has_os == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential musl-tools linux-libc-dev ca-certificates bzip2 \
+            meson ninja-build pkg-config python3-mako
+
+      - name: Restore BrisaOS dependency cache
+        if: steps.sdk.outputs.has_os == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/brisa-text
+            ~/.cache/brisa-imagelibs
+            ~/.cache/brisa-wayland
+          key: settings-deps-v1-${{ hashFiles('os/scripts/build-text-deps.sh', 'os/scripts/build-image-libs.sh', 'os/scripts/build-wayland.sh') }}
+
+      - name: Build BrisaOS libui & Settings binary
+        if: steps.sdk.outputs.has_os == 'true'
+        run: make -C os build-app APP=settings
+
+      - name: Static analysis (-fanalyzer) & unit tests
+        if: steps.sdk.outputs.has_os == 'true'
+        run: make -C brisa-apps/settings BRISA_OS_DIR="$PWD/os" check all unit-test

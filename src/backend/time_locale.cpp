@@ -1,5 +1,6 @@
 #include "backend/time_locale.hpp"
 
+#include "backend/util.hpp"
 #include "i18n_local.hpp"
 
 #include <dirent.h>
@@ -18,18 +19,6 @@
 namespace settings {
 
 namespace {
-
-void trim_ascii_inplace(char *s) {
-    if (!s) return;
-    size_t len = strlen(s);
-    while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' || s[len - 1] == ' ' ||
-                       s[len - 1] == '\t')) {
-        s[--len] = '\0';
-    }
-    size_t start = 0;
-    while (s[start] == ' ' || s[start] == '\t') start++;
-    if (start > 0) memmove(s, s + start, len - start + 1);
-}
 
 bool should_skip_zone_entry(const char *name) {
     if (!name || name[0] == '\0' || name[0] == '.') return true;
@@ -109,15 +98,9 @@ int32_t zone_sort_cmp(const ZoneEntry &a, const ZoneEntry &b) {
 }
 
 void sort_zones(ui::Vec<ZoneEntry> &zones) {
-    for (size_t i = 1; i < zones.size(); i++) {
-        ZoneEntry key = ui::move(zones[i]);
-        size_t j = i;
-        while (j > 0 && zone_sort_cmp(zones[j - 1], key) > 0) {
-            zones[j] = ui::move(zones[j - 1]);
-            j--;
-        }
-        zones[j] = ui::move(key);
-    }
+    insertion_sort(zones, [](const ZoneEntry &a, const ZoneEntry &b) {
+        return zone_sort_cmp(a, b);
+    });
 }
 
 bool contains_folded(const char *haystack, const ui::String &folded_needle) {
@@ -481,7 +464,7 @@ bool apply_manual_datetime(int32_t year, int32_t month, int32_t day, int32_t hou
     ts.tv_nsec = 0;
     if (clock_settime(CLOCK_REALTIME, &ts) != 0) {
         if (err_out) {
-            *err_out = ui::String::format("clock_settime failed: %s", strerror(errno));
+            *err_out = format_priv_error("clock_settime failed", errno);
         }
         return false;
     }
@@ -514,8 +497,16 @@ ui::Vec<LocaleCatalogEntry> scan_locale_catalogs(const TimeLocalePaths &paths) {
         scan_lang_dir_into(paths.locale_dir.c_str(), out);
     }
     if (out.empty() && strcmp(paths.locale_dir.c_str(), "/usr/share/locale") == 0) {
-        scan_lang_dir_into("../../os/share/locale", out);
-        scan_lang_dir_into("../os/share/locale", out);
+        ui::String fb = resolve_os_share_dir("locale");
+        if (!fb.empty()) {
+            scan_lang_dir_into(fb.c_str(), out);
+        }
+    }
+    if (strcmp(paths.locale_dir.c_str(), "/usr/share/locale") == 0) {
+        ui::String app_fb = resolve_app_share_dir("locale");
+        if (!app_fb.empty()) {
+            scan_lang_dir_into(app_fb.c_str(), out);
+        }
     }
     if (out.empty()) {
         LocaleCatalogEntry en;
@@ -531,15 +522,9 @@ ui::Vec<LocaleCatalogEntry> scan_locale_catalogs(const TimeLocalePaths &paths) {
         out.push_back(ui::move(es));
     }
     /* Keep English and Spanish ordered cleanly first. */
-    for (size_t i = 1; i < out.size(); i++) {
-        LocaleCatalogEntry key = ui::move(out[i]);
-        size_t j = i;
-        while (j > 0 && strcmp(out[j - 1].code.c_str(), key.code.c_str()) > 0) {
-            out[j] = ui::move(out[j - 1]);
-            j--;
-        }
-        out[j] = ui::move(key);
-    }
+    insertion_sort(out, [](const LocaleCatalogEntry &a, const LocaleCatalogEntry &b) {
+        return strcmp(a.code.c_str(), b.code.c_str());
+    });
     return out;
 }
 

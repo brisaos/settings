@@ -1,5 +1,6 @@
 #include "i18n_local.hpp"
 
+#include "backend/util.hpp"
 #include "i18n.hpp"
 
 #include <string.h>
@@ -8,50 +9,81 @@ namespace settings {
 
 namespace {
 
-char g_locale[8] = "en";
-bool g_locale_set = false;
+bool g_app_catalogs_registered = false;
+bool g_init_done = false;
 
-void normalize_code(const char *raw, char out[8]) {
-    if (!raw || !raw[0]) {
-        strcpy(out, "en");
+void ensure_app_catalogs() {
+    if (g_app_catalogs_registered) {
         return;
     }
-    if ((raw[0] == 'e' || raw[0] == 'E') && (raw[1] == 's' || raw[1] == 'S')) {
-        strcpy(out, "es");
-        return;
-    }
-    strcpy(out, "en");
-}
-
-void ensure_locale_init() {
-    if (g_locale_set) {
-        return;
-    }
-    g_locale_set = true;
-    const char *cur = ui::i18n().current_locale();
-    if (cur && cur[0]) {
-        normalize_code(cur, g_locale);
-    } else {
-        ui::String detected = ui::I18nManager::detect_system_locale();
-        normalize_code(detected.c_str(), g_locale);
+    g_app_catalogs_registered = true;
+    ui::String dir = resolve_app_share_dir("locale");
+    if (!dir.empty()) {
+        ui::i18n().add_catalog_dir(dir.c_str());
     }
 }
 
 } // namespace
 
+void register_settings_locale_dir(const char *dir) {
+    if (dir && dir[0]) {
+        ensure_app_catalogs();
+        ui::i18n().add_catalog_dir(dir);
+    }
+}
+
 void set_settings_locale(const char *lang) {
-    g_locale_set = true;
-    normalize_code(lang, g_locale);
-    ui::i18n().set_locale(g_locale);
+    ensure_app_catalogs();
+    g_init_done = true;
+    ui::String norm = ui::I18nManager::normalize_locale(lang);
+    if (!ui::i18n().set_locale(norm.c_str())) {
+        ui::i18n().set_locale("en");
+    }
 }
 
 const char *settings_locale() {
-    ensure_locale_init();
-    return g_locale;
+    ensure_app_catalogs();
+    if (!g_init_done) {
+        g_init_done = true;
+        ui::i18n().tr("common.ok");
+    }
+    return ui::i18n().current_locale();
 }
 
 bool is_spanish_locale() {
     return strcmp(settings_locale(), "es") == 0;
+}
+
+const char *tr(const char *key) {
+    if (!key) {
+        return "";
+    }
+    ensure_app_catalogs();
+    g_init_done = true;
+    return ui::i18n().tr(key);
+}
+
+const char *tr_or(const char *key, const char *fallback) {
+    if (!key || !key[0]) {
+        return fallback ? fallback : "";
+    }
+    const char *v = tr(key);
+    if (v && strcmp(v, key) != 0) {
+        return v;
+    }
+    return fallback ? fallback : key;
+}
+
+const char *settings_language_name() {
+    const char *loc = settings_locale();
+    if (strcmp(loc, "en") != 0) {
+        const char *hit = ui::i18n().active_table().find("settings.lang.display_name");
+        if (hit && hit[0]) {
+            return hit;
+        }
+        return loc;
+    }
+    return tr_or("settings.lang.display_name", "English");
 }
 
 const char *loc_str(const char *en, const char *es) {

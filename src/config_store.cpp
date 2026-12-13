@@ -1,10 +1,13 @@
 #include "config_store.hpp"
 
+#include "backend/util.hpp"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -100,18 +103,6 @@ ui::String unescape_value(const char *v) {
     return out;
 }
 
-char *trim_inplace(char *s) {
-    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') {
-        s++;
-    }
-    size_t len = strlen(s);
-    while (len > 0 &&
-           (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) {
-        s[--len] = '\0';
-    }
-    return s;
-}
-
 uint64_t next_temp_nonce() {
     uint64_t r = 0;
     if (getrandom(&r, sizeof(r), 0) == static_cast<ssize_t>(sizeof(r)) && r != 0) {
@@ -122,6 +113,26 @@ uint64_t next_temp_nonce() {
     return (static_cast<uint64_t>(ts.tv_nsec) << 16) ^
            static_cast<uint64_t>(ts.tv_sec) ^
            static_cast<uint64_t>(getpid());
+}
+
+int acquire_config_lock(const char *config_path, bool exclusive) {
+    if (!config_path || !config_path[0]) return -1;
+    ui::String lock_path = ui::String::format("%s.lock", config_path);
+    int fd = open(lock_path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    while (flock(fd, exclusive ? LOCK_EX : LOCK_SH) != 0) {
+        if (errno == EINTR) continue;
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+void release_config_lock(int fd) {
+    if (fd >= 0) {
+        flock(fd, LOCK_UN);
+        close(fd);
+    }
 }
 
 } // namespace
@@ -244,30 +255,47 @@ bool ConfigStore::is_brisa_os_runtime() {
            access("/run/net/ctl", F_OK) == 0;
 }
 
-int32_t ConfigStore::find_index(const char *key) const {
+int32_t ConfigStore::find_index_in(const ui::Vec<Entry> &vec, const char *key) {
     if (!key || !key[0]) {
         return -1;
     }
-    for (size_t i = 0; i < entries_.size(); i++) {
-        if (entries_[i].key == key) {
+    for (size_t i = 0; i < vec.size(); i++) {
+        if (vec[i].key == key) {
             return static_cast<int32_t>(i);
         }
     }
     return -1;
 }
 
-bool ConfigStore::load() {
-    if (config_path_.empty()) {
+void ConfigStore::set_entry_in(ui::Vec<Entry> &vec, const char *key, const char *value) {
+    int32_t idx = find_index_in(vec, key);
+    if (idx >= 0) {
+        vec[static_cast<size_t>(idx)].value = value ? value : "";
+        return;
+    }
+    Entry e;
+    e.key = key;
+    e.value = value ? value : "";
+    vec.push_back(ui::move(e));
+}
+
+int32_t ConfigStore::find_index(const char *key) const {
+    return find_index_in(entries_, key);
+}
+
+bool ConfigStore::parse_ini_file(const char *path, ui::Vec<Entry> *out) {
+    if (!path || !path[0] || !out) {
         return false;
     }
-    FILE *f = fopen(config_path_.c_str(), "r");
+    FILE *f = fopen(path, "r");
     if (!f) {
         return false;
     }
-    entries_.clear();
-    char line[1024];
-    while (fgets(line, sizeof(line), f)) {
-        char *p = trim_inplace(line);
+    out->clear();
+    ui::String line;
+    while (read_line_dynamic(f, &line)) {
+        char *buf = const_cast<char *>(line.c_str());
+        char *p = trim_ascii_inplace(buf);
         if (*p == '\0' || *p == '#' || *p == ';') {
             continue;
         }
@@ -276,28 +304,50 @@ bool ConfigStore::load() {
             continue;
         }
         *eq = '\0';
-        char *k = trim_inplace(p);
-        char *v = trim_inplace(eq + 1);
+        char *k = trim_ascii_inplace(p);
+        char *v = trim_ascii_inplace(eq + 1);
         if (!is_valid_key(k)) {
             continue;
         }
         ui::String decoded = unescape_value(v);
-        set_string(k, decoded.c_str());
+        set_entry_in(*out, k, decoded.c_str());
     }
     fclose(f);
     return true;
 }
 
-ui::String ConfigStore::serialize_ini() const {
+bool ConfigStore::load() {
+    if (config_path_.empty() || access(config_path_.c_str(), F_OK) != 0) {
+        return false;
+    }
+    int lock_fd = acquire_config_lock(config_path_.c_str(), false);
+    ui::Vec<Entry> loaded;
+    bool ok = parse_ini_file(config_path_.c_str(), &loaded);
+    release_config_lock(lock_fd);
+    if (!ok) {
+        return false;
+    }
+    entries_ = ui::move(loaded);
+    modified_keys_.clear();
+    removed_keys_.clear();
+    replace_all_ = false;
+    return true;
+}
+
+ui::String ConfigStore::serialize_entries(const ui::Vec<Entry> &vec) {
     ui::String out("# BrisaOS Settings Configuration\n");
-    for (size_t i = 0; i < entries_.size(); i++) {
-        ui::String esc = escape_value(entries_[i].value.c_str());
-        out.append(entries_[i].key);
+    for (size_t i = 0; i < vec.size(); i++) {
+        ui::String esc = escape_value(vec[i].value.c_str());
+        out.append(vec[i].key);
         out.append(" = ");
         out.append(esc);
         out.push_back('\n');
     }
     return out;
+}
+
+ui::String ConfigStore::serialize_ini() const {
+    return serialize_entries(entries_);
 }
 
 void ConfigStore::sync_runtime_compat_files() const {
@@ -335,14 +385,82 @@ void ConfigStore::sync_runtime_compat_files() const {
     }
 }
 
+void ConfigStore::clear() {
+    entries_.clear();
+    modified_keys_.clear();
+    removed_keys_.clear();
+    replace_all_ = true;
+}
+
+void ConfigStore::mark_modified(const char *key) {
+    if (!key || !key[0]) return;
+    for (size_t i = 0; i < removed_keys_.size(); i++) {
+        if (removed_keys_[i] == key) {
+            removed_keys_.erase(i);
+            break;
+        }
+    }
+    for (size_t i = 0; i < modified_keys_.size(); i++) {
+        if (modified_keys_[i] == key) {
+            return;
+        }
+    }
+    modified_keys_.push_back(ui::String(key));
+}
+
+void ConfigStore::mark_removed(const char *key) {
+    if (!key || !key[0]) return;
+    for (size_t i = 0; i < modified_keys_.size(); i++) {
+        if (modified_keys_[i] == key) {
+            modified_keys_.erase(i);
+            break;
+        }
+    }
+    for (size_t i = 0; i < removed_keys_.size(); i++) {
+        if (removed_keys_[i] == key) {
+            return;
+        }
+    }
+    removed_keys_.push_back(ui::String(key));
+}
+
 bool ConfigStore::save() const {
     if (config_path_.empty()) {
         return false;
     }
-    ui::String ini = serialize_ini();
-    if (!write_file_atomic(config_path_.c_str(), ini.c_str(), ini.size())) {
+    if (!ensure_parent_dirs(config_path_.c_str())) {
         return false;
     }
+    int lock_fd = acquire_config_lock(config_path_.c_str(), true);
+    ui::Vec<Entry> merged;
+    if (!replace_all_ && parse_ini_file(config_path_.c_str(), &merged)) {
+        for (size_t i = 0; i < removed_keys_.size(); i++) {
+            int32_t ridx = find_index_in(merged, removed_keys_[i].c_str());
+            if (ridx >= 0) {
+                merged.erase(static_cast<size_t>(ridx));
+            }
+        }
+        for (size_t i = 0; i < modified_keys_.size(); i++) {
+            int32_t eidx = find_index(modified_keys_[i].c_str());
+            if (eidx >= 0) {
+                set_entry_in(merged, modified_keys_[i].c_str(),
+                             entries_[static_cast<size_t>(eidx)].value.c_str());
+            }
+        }
+    } else {
+        merged = entries_;
+    }
+
+    ui::String ini = serialize_entries(merged);
+    bool wrote = write_file_atomic(config_path_.c_str(), ini.c_str(), ini.size());
+    release_config_lock(lock_fd);
+    if (!wrote) {
+        return false;
+    }
+    entries_ = ui::move(merged);
+    modified_keys_.clear();
+    removed_keys_.clear();
+    replace_all_ = false;
     sync_runtime_compat_files();
     return true;
 }
@@ -357,6 +475,7 @@ bool ConfigStore::remove_key(const char *key) {
         return false;
     }
     entries_.erase(static_cast<size_t>(idx));
+    mark_removed(key);
     return true;
 }
 
@@ -379,15 +498,9 @@ bool ConfigStore::set_string(const char *key, const char *value) {
     } else if (strcmp(key, "audio.volume") == 0 || strcmp(key, "audio.muted") == 0) {
         dirty_audio_ = true;
     }
-    int32_t idx = find_index(key);
-    if (idx >= 0) {
-        entries_[static_cast<size_t>(idx)].value = value ? value : "";
-        return true;
-    }
-    Entry e;
-    e.key = key;
-    e.value = value ? value : "";
-    return entries_.push_back(ui::move(e));
+    set_entry_in(entries_, key, value);
+    mark_modified(key);
+    return true;
 }
 
 bool ConfigStore::get_bool(const char *key, bool fallback) const {

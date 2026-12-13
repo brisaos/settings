@@ -47,7 +47,7 @@ class ConfigStore {
     /* Saves all entries atomically to config_path_ and mirrors to runtime_dir_. */
     bool save() const;
 
-    void clear() { entries_.clear(); }
+    void clear();
     size_t count() const { return entries_.size(); }
     bool has_key(const char *key) const;
     bool remove_key(const char *key);
@@ -81,13 +81,22 @@ class ConfigStore {
 
     void init_default_paths();
     int32_t find_index(const char *key) const;
+    static int32_t find_index_in(const ui::Vec<Entry> &vec, const char *key);
+    static void set_entry_in(ui::Vec<Entry> &vec, const char *key, const char *value);
+    static bool parse_ini_file(const char *path, ui::Vec<Entry> *out);
+    static ui::String serialize_entries(const ui::Vec<Entry> &vec);
+    void mark_modified(const char *key);
+    void mark_removed(const char *key);
     ui::String serialize_ini() const;
     void sync_runtime_compat_files() const;
 
     ui::String sandbox_dir_;
     ui::String config_path_;
     ui::String runtime_dir_;
-    ui::Vec<Entry> entries_;
+    mutable ui::Vec<Entry> entries_;
+    mutable ui::Vec<ui::String> modified_keys_;
+    mutable ui::Vec<ui::String> removed_keys_;
+    mutable bool replace_all_ = false;
     mutable bool dirty_theme_ = false;
     mutable bool dirty_display_ = false;
     mutable bool dirty_audio_ = false;

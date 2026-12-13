@@ -9,6 +9,7 @@
 #include "backend/storage.hpp"
 #include "backend/sys_info.hpp"
 #include "backend/time_locale.hpp"
+#include "backend/util.hpp"
 #include "config_store.hpp"
 #include "i18n_local.hpp"
 #include "layout.hpp"
@@ -206,8 +207,11 @@ void test_page_registry_and_search() {
     assert(!reg.register_page(new DummyPage("home", "Dup", "Dup", 1)));
 
     assert(reg.count() == 3);
+    assert(reg.at(0) != nullptr);
     assert(strcmp(reg.at(0)->meta().id, "home") == 0);
+    assert(reg.at(1) != nullptr);
     assert(strcmp(reg.at(1)->meta().id, "personalization") == 0);
+    assert(reg.at(2) != nullptr);
     assert(strcmp(reg.at(2)->meta().id, "accessibility") == 0);
 
     /* History navigation: Back/Forward and branch truncation. */
@@ -505,16 +509,15 @@ void test_settings_app_end_to_end_and_hidpi() {
 
     /* Verify deterministic page registration order & populated SearchIndex. */
     assert(sapp.registry().count() == 10);
-    assert(strcmp(sapp.registry().at(0)->meta().id, "home") == 0);
-    assert(strcmp(sapp.registry().at(1)->meta().id, "system") == 0);
-    assert(strcmp(sapp.registry().at(2)->meta().id, "display") == 0);
-    assert(strcmp(sapp.registry().at(3)->meta().id, "network") == 0);
-    assert(strcmp(sapp.registry().at(4)->meta().id, "devices") == 0);
-    assert(strcmp(sapp.registry().at(5)->meta().id, "personalization") == 0);
-    assert(strcmp(sapp.registry().at(6)->meta().id, "apps") == 0);
-    assert(strcmp(sapp.registry().at(7)->meta().id, "time_lang") == 0);
-    assert(strcmp(sapp.registry().at(8)->meta().id, "accessibility") == 0);
-    assert(strcmp(sapp.registry().at(9)->meta().id, "lock") == 0);
+    static constexpr const char *EXPECTED_PAGES[] = {
+        "home", "system", "display", "network", "devices",
+        "personalization", "apps", "time_lang", "accessibility", "lock",
+    };
+    for (size_t i = 0; i < 10; i++) {
+        settings::SettingsPage *pg = sapp.registry().at(i);
+        assert(pg != nullptr);
+        assert(strcmp(pg->meta().id, EXPECTED_PAGES[i]) == 0);
+    }
     assert(sapp.search_index().count() >= 10);
     assert(strcmp(sapp.registry().current_page_id(), "home") == 0);
 
@@ -673,7 +676,9 @@ void test_settings_app_end_to_end_and_hidpi() {
     /* Open and close Lock Screen modal configure dialog cleanly in sandbox mode. */
     assert(sapp.navigate_to("lock"));
     sapp.handle_resize(960, 640);
-    ui::Widget *lock_card = sapp.registry().at(9)->find_setting_widget("lock.profile");
+    settings::SettingsPage *lock_page = sapp.registry().find("lock");
+    assert(lock_page != nullptr);
+    ui::Widget *lock_card = lock_page->find_setting_widget("lock.profile");
     assert(lock_card != nullptr);
     ui::Button *cfg_btn = nullptr;
     for (size_t c = 0; c < lock_card->children().size(); c++) {
@@ -1572,6 +1577,208 @@ void test_time_locale_backend() {
     printf("[PASS] test_time_locale_backend\n");
 }
 
+void test_remaining_issues_fixes() {
+    char tmp_dir[] = "/tmp/brisa_settings_issues_XXXXXX";
+    assert(mkdtemp(tmp_dir) != nullptr);
+
+    /* #20 ConfigStore concurrent reload-merge + >1024-byte line round-trip. */
+    ui::String conf_p = ui::String::format("%s/settings.conf", tmp_dir);
+    settings::ConfigStore c1;
+    settings::ConfigStore c2;
+    c1.set_config_path(conf_p.c_str());
+    c2.set_config_path(conf_p.c_str());
+    ui::String long_val;
+    for (int i = 0; i < 1500; i++) {
+        long_val.push_back(static_cast<char>('a' + (i % 26)));
+    }
+    c1.set_string("alpha.key", long_val.c_str());
+    assert(c1.save());
+    assert(c2.load());
+    c2.set_string("beta.key", "from_c2");
+    c1.set_string("gamma.key", "from_c1");
+    assert(c2.save());
+    assert(c1.save()); /* Must merge c2's beta.key rather than clobbering it. */
+    settings::ConfigStore verify_cfg;
+    verify_cfg.set_config_path(conf_p.c_str());
+    assert(verify_cfg.load());
+    assert(verify_cfg.get_string("alpha.key", "") == long_val);
+    assert(verify_cfg.get_string("beta.key", "") == "from_c2");
+    assert(verify_cfg.get_string("gamma.key", "") == "from_c1");
+
+    /* #20 3rd-language .lang catalog overlay + BRISA_OS_DIR resolution. */
+    ui::String loc_dir = ui::String::format("%s/locale", tmp_dir);
+    assert(mkdir(loc_dir.c_str(), 0755) == 0);
+    ui::String fr_path = ui::String::format("%s/fr.lang", loc_dir.c_str());
+    write_text_file(fr_path.c_str(),
+                    "settings.lang.display_name = Français\n"
+                    "settings.common.app_title = Paramètres Brisa\n"
+                    "settings.page.home.title = Accueil\n");
+    settings::register_settings_locale_dir(loc_dir.c_str());
+    settings::set_settings_locale("fr_FR.UTF-8");
+    assert(strcmp(settings::settings_locale(), "fr") == 0);
+    assert(strcmp(settings::settings_language_name(), "Français") == 0);
+    assert(strcmp(settings::tr("settings.common.app_title"), "Paramètres Brisa") == 0);
+    settings::PageMeta hm;
+    hm.id = "home";
+    hm.title_en = "Home";
+    hm.title_es = "Inicio";
+    assert(strcmp(settings::page_title(hm), "Accueil") == 0);
+    settings::set_settings_locale("en");
+
+    ui::String os_dir = ui::String::format("%s/os_tree", tmp_dir);
+    assert(mkdir(os_dir.c_str(), 0755) == 0);
+    assert(mkdir(ui::String::format("%s/share", os_dir.c_str()).c_str(), 0755) == 0);
+    assert(mkdir(ui::String::format("%s/share/locale", os_dir.c_str()).c_str(), 0755) == 0);
+    setenv("BRISA_OS_DIR", os_dir.c_str(), 1);
+    assert(settings::resolve_os_share_dir("locale") ==
+           ui::String::format("%s/share/locale", os_dir.c_str()));
+    unsetenv("BRISA_OS_DIR");
+
+    /* #14 Deduplicated file associations, .ext override, localized name, and invalid ID rejection. */
+    settings::set_settings_locale("es");
+    ui::Vec<settings::AppEntryInfo> apps;
+    settings::AppEntryInfo a1;
+    a1.id = "editor";
+    a1.name = "Editor";
+    a1.name_es = "Editor de Texto";
+    a1.mime_types.push_back("text/plain");
+    a1.mime_types.push_back("text/plain");
+    a1.extensions.push_back(".txt");
+    apps.push_back(ui::move(a1));
+
+    settings::AppEntryInfo a2;
+    a2.id = "notes";
+    a2.name = "Notes";
+    a2.name_es = "Notas Brisa";
+    a2.mime_types.push_back("text/plain");
+    a2.extensions.push_back(".txt");
+    apps.push_back(ui::move(a2));
+
+    settings::ConfigStore assoc_cfg;
+    assoc_cfg.set_config_path(conf_p.c_str());
+    assert(settings::set_mime_default_app(".TXT", "notes", &assoc_cfg));
+    assert(!settings::set_mime_default_app("text/plain", "bad/app", &assoc_cfg));
+    ui::Vec<settings::FileAssocInfo> assocs = settings::collect_file_associations(apps, &assoc_cfg);
+    int txt_hits = 0;
+    int mime_hits = 0;
+    for (size_t i = 0; i < assocs.size(); i++) {
+        if (assocs[i].target == ".txt") {
+            txt_hits++;
+            assert(assocs[i].app_id == "notes");
+            assert(assocs[i].app_name == "Notas Brisa");
+        } else if (assocs[i].target == "text/plain") {
+            mime_hits++;
+        }
+    }
+    assert(txt_hits == 1);
+    assert(mime_hits == 1);
+    settings::set_settings_locale("en");
+
+    /* #15 IPv6 DNS, manual DNS check, DHCP DNS restore, and /etc/hosts removal. */
+    ui::String etc_dir = ui::String::format("%s/etc", tmp_dir);
+    assert(mkdir(etc_dir.c_str(), 0755) == 0);
+    ui::String resolv_p = ui::String::format("%s/resolv.conf", etc_dir.c_str());
+    ui::String hosts_p = ui::String::format("%s/hosts", etc_dir.c_str());
+    write_text_file(hosts_p.c_str(), "127.0.0.1 localhost\n10.0.0.99 mybox\n");
+    settings::NetworkPaths np;
+    np.resolv_path = resolv_p.c_str();
+    np.hosts_path = hosts_p.c_str();
+
+    ui::Vec<ui::String> dns;
+    dns.push_back("1.1.1.1");
+    dns.push_back("2001:4860:4860::8888");
+    ui::String net_err;
+    assert(settings::save_resolv_nameservers(dns, nullptr, np, &net_err));
+    assert(settings::is_manual_dns_active(nullptr, np));
+    assert(settings::restore_dhcp_dns(nullptr, np, &net_err));
+    assert(!settings::is_manual_dns_active(nullptr, np));
+    char lbuf[64] = {};
+    ssize_t ln = readlink(resolv_p.c_str(), lbuf, sizeof(lbuf) - 1);
+    assert(ln > 0 && strcmp(lbuf, "/run/resolv.conf") == 0);
+    assert(settings::remove_hosts_entry("10.0.0.99", "mybox", nullptr, np, &net_err));
+    assert(!settings::remove_hosts_entry("10.0.0.99", "mybox", nullptr, np, &net_err));
+
+    /* #16 Timezone list >80 entries without truncation. */
+    ui::String zi_dir = ui::String::format("%s/zoneinfo", tmp_dir);
+    ui::String zi_am = ui::String::format("%s/zoneinfo/America", tmp_dir);
+    assert(mkdir(zi_dir.c_str(), 0755) == 0);
+    assert(mkdir(zi_am.c_str(), 0755) == 0);
+    for (int i = 0; i < 95; i++) {
+        ui::String zp = ui::String::format("%s/City_%03d", zi_am.c_str(), i);
+        write_text_file(zp.c_str(), "TZif2");
+    }
+    settings::TimeLocalePaths tlp;
+    tlp.zoneinfo_dir = zi_dir;
+    ui::Vec<settings::ZoneEntry> zones = settings::scan_timezones(tlp);
+    assert(zones.size() == 95);
+    assert(settings::filter_zones(zones, "America", nullptr).size() == 95);
+
+    /* #17 UI keyboard navigation, ToastBanner Ctrl+Z/Enter, NavSidebar auto-scroll, SearchPalette >7, ExpanderCard expand. */
+    settings::SettingsApp sapp;
+    sapp.config().set_sandbox_dir(tmp_dir);
+    sapp.init(nullptr, "system");
+    sapp.handle_resize(960, 640);
+
+    ui::Vec<settings::SearchHit> hits;
+    sapp.search_index().query("logs", hits, 8);
+    assert(!hits.empty() && hits[0].item && hits[0].item->setting_id == "system.logs");
+    sapp.search_index().query("repeat", hits, 8);
+    assert(!hits.empty() && hits[0].item && hits[0].item->setting_id == "input.repeat");
+    sapp.search_index().query("associations", hits, 8);
+    assert(!hits.empty() && hits[0].item && hits[0].item->setting_id == "apps.associations");
+
+    /* ExpanderCard expands when jumping to a nested child setting (net.dns). */
+    assert(sapp.navigate_to("network", "net.dns"));
+    settings::SettingsPage *net_page = sapp.registry().find("network");
+    assert(net_page != nullptr);
+    ui::Widget *dns_w = net_page->find_setting_widget("net.dns");
+    assert(dns_w != nullptr);
+    auto *dns_exp = static_cast<settings::ExpanderCard *>(dns_w);
+    assert(dns_exp->expanded());
+
+    /* SearchPalette holds up to 32 results when > 7 match. */
+    settings::SearchPalette pal;
+    pal.set_index(&sapp.search_index());
+    pal.open(&sapp.host());
+    pal.set_query("");
+    assert(pal.result_count() > settings::SearchPalette::MAX_VISIBLE_RESULTS);
+    pal.close();
+
+    /* ToastBanner Enter and Ctrl+Z trigger undo callbacks cleanly. */
+    bool undone = false;
+    sapp.show_toast("Changed", false, [&undone]() { undone = true; });
+    sapp.host().layout(960, 640);
+    assert(sapp.toast() != nullptr && sapp.toast()->is_shown());
+    sapp.host().set_focus(sapp.toast(), true);
+    ui::KeyEvent ke_enter;
+    ke_enter.kind = ui::KeyEventKind::Down;
+    ke_enter.keycode = KEY_ENTER;
+    sapp.host().dispatch_key(ke_enter);
+    assert(undone);
+
+    bool undone_z = false;
+    sapp.show_toast("Changed 2", false, [&undone_z]() { undone_z = true; });
+    sapp.host().layout(960, 640);
+    ui::KeyEvent ke_z;
+    ke_z.kind = ui::KeyEventKind::Down;
+    ke_z.keycode = KEY_Z;
+    ke_z.modifiers = ui::MOD_CTRL;
+    assert(sapp.handle_global_key(ke_z));
+    assert(undone_z);
+
+    /* NavSidebar compact/short height auto-scrolls when KEY_END/KEY_HOME pressed. */
+    sapp.handle_resize(960, 260);
+    sapp.host().set_focus(sapp.sidebar(), true);
+    ui::KeyEvent ke_end;
+    ke_end.kind = ui::KeyEventKind::Down;
+    ke_end.keycode = KEY_END;
+    sapp.host().dispatch_key(ke_end);
+    assert(sapp.sidebar()->scroll_offset() > 0);
+
+    sapp.shutdown();
+    printf("[PASS] test_remaining_issues_fixes\n");
+}
+
 } // namespace
 
 int main() {
@@ -1591,6 +1798,7 @@ int main() {
     test_input_backend();
     test_apps_notify_backend();
     test_time_locale_backend();
+    test_remaining_issues_fixes();
     printf("[OK] all settings unit tests passed\n");
     return 0;
 }

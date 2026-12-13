@@ -1,5 +1,6 @@
 #include "backend/auth.hpp"
 
+#include "backend/util.hpp"
 #include "i18n_local.hpp"
 
 #include <errno.h>
@@ -309,8 +310,7 @@ bool save_lock_profile(const char *display_name, const char *new_password, bool 
     } else if (new_password && new_password[0]) {
         if (!generate_salt_hex(&salt)) {
             if (out_err) {
-                *out_err = loc_str("Cryptographic RNG unavailable for password salt",
-                                   "Generador aleatorio criptográfico no disponible");
+                *out_err = tr("settings.lock.cryptographic_rng_unavailable_for_pa");
             }
             return false;
         }
@@ -350,10 +350,9 @@ bool save_lock_profile(const char *display_name, const char *new_password, bool 
 
     if (!ConfigStore::write_file_atomic(resolved.c_str(), body.c_str(), body.size(), 0600)) {
         if (out_err) {
-            *out_err = ui::String::format("%s (%s)",
-                                          loc_str("Failed to save lock profile",
-                                                  "No se pudo guardar el perfil de bloqueo"),
-                                          strerror(errno));
+            *out_err = format_priv_error(
+                tr("settings.lock.failed_to_save_lock_profile"),
+                errno);
         }
         return false;
     }

@@ -76,6 +76,7 @@ void NavSidebar::set_active_id(const char *id) {
     ui::String next(id ? id : "");
     if (active_id_ != next) {
         active_id_ = ui::move(next);
+        ensure_active_visible();
         invalidate();
     }
 }
@@ -100,7 +101,7 @@ void NavSidebar::set_sandboxed(bool sandboxed) {
 }
 
 void NavSidebar::refresh_locale() {
-    set_accessible_name(loc_str("Settings Navigation", "Navegación de configuración"));
+    set_accessible_name(tr("settings.nav.settings_navigation"));
     invalidate();
 }
 
@@ -128,6 +129,26 @@ int32_t NavSidebar::item_at_point(int32_t x, int32_t y) const {
 void NavSidebar::clamp_scroll() {
     int32_t max_s = ui::max(0, content_h_ - list_rect_.h);
     scroll_y_ = ui::clamp(scroll_y_, 0, max_s);
+}
+
+void NavSidebar::ensure_active_visible() {
+    int32_t idx = active_index();
+    if (idx < 0 || list_rect_.h <= 0) {
+        return;
+    }
+    const int32_t row_step = 38 + 3;
+    int32_t top = idx * row_step;
+    int32_t bot = top + 38;
+    int32_t prev = scroll_y_;
+    if (top < scroll_y_) {
+        scroll_y_ = top;
+    } else if (bot > scroll_y_ + list_rect_.h) {
+        scroll_y_ = bot - list_rect_.h;
+    }
+    clamp_scroll();
+    if (scroll_y_ != prev) {
+        layout_rects();
+    }
 }
 
 void NavSidebar::layout_rects() {
@@ -195,7 +216,7 @@ void NavSidebar::paint(ui::PaintContext &ctx) {
 
         const gfx::Font *ft = ui::fonts().get(ui::FontRole::SemiBold, 14u, ctx.scale_120());
         if (ft && ft->valid()) {
-            const char *title = loc_str("Settings", "Configuración");
+            const char *title = tr("settings.common.settings");
             int32_t lh = ui::phys_to_logical(ft->line_height(), ctx.scale_120());
             int32_t tx = badge.x + badge.w + 9;
             int32_t max_w = ui::max(0, collapse_rect_.x - tx - 4);
@@ -225,7 +246,7 @@ void NavSidebar::paint(ui::PaintContext &ctx) {
                          th.text_secondary);
         const gfx::Font *fs = ui::fonts().get(ui::FontRole::Regular, 12u, ctx.scale_120());
         const gfx::Font *fm = ui::fonts().get(ui::FontRole::Mono, 10u, ctx.scale_120());
-        const char *hint = loc_str("Search...", "Buscar...");
+        const char *hint = tr("settings.nav.search");
         if (fs && fs->valid()) {
             int32_t lh = ui::phys_to_logical(fs->line_height(), ctx.scale_120());
             ctx.draw_text(*fs, search_rect_.x + 31, search_rect_.y + (search_rect_.h - lh) / 2,
@@ -308,7 +329,7 @@ void NavSidebar::paint(ui::PaintContext &ctx) {
             ui::icons().draw(ctx, "info", sandbox_rect_.x + 8, sandbox_rect_.y + 5, 14, th.warning);
             const gfx::Font *fc = ui::fonts().get(ui::FontRole::SemiBold, 11u, ctx.scale_120());
             if (fc && fc->valid()) {
-                const char *lbl = loc_str("Sandbox mode", "Modo sandbox");
+                const char *lbl = tr("settings.nav.sandbox_mode");
                 int32_t lh = ui::phys_to_logical(fc->line_height(), ctx.scale_120());
                 ctx.draw_text(*fc, sandbox_rect_.x + 26,
                               sandbox_rect_.y + (sandbox_rect_.h - lh) / 2, lbl, th.warning);
@@ -408,6 +429,8 @@ bool NavSidebar::on_key(const ui::KeyEvent &ev) {
             on_select_page(id);
         }
     }
+    ensure_active_visible();
+    invalidate();
     return true;
 }
 
@@ -434,8 +457,11 @@ HeaderBar::HeaderBar()
       hover_fwd_(false),
       hover_crumb_(false),
       hover_theme_(false),
-      hover_refresh_(false) {
+      hover_refresh_(false),
+      focus_slot_(3) {
+    focusable_ = true;
     set_fixed_height(HEIGHT);
+    set_accessible_name("Header Actions");
 }
 
 void HeaderBar::set_nav_enabled(bool can_back, bool can_forward) {
@@ -547,6 +573,127 @@ void HeaderBar::paint(ui::PaintContext &ctx) {
         ctx.fill_rounded_rect(refresh_rect_, th.radius_control, th.ctrl_hover);
     }
     ui::icons().draw(ctx, "redo", refresh_rect_.x + 7, refresh_rect_.y + 7, 16, th.text_secondary);
+
+    if (focus_visible_) {
+        gfx::Rect fr = slot_rect(focus_slot_);
+        if (!fr.empty()) {
+            ui::draw_focus_indicator(ctx, fr, th.radius_control);
+        }
+    }
+}
+
+bool HeaderBar::slot_enabled(int32_t slot) const {
+    switch (slot) {
+    case 0:
+        return can_back_;
+    case 1:
+        return can_forward_;
+    case 2:
+        return !sub_title_.empty();
+    case 3:
+    case 4:
+        return true;
+    default:
+        return false;
+    }
+}
+
+gfx::Rect HeaderBar::slot_rect(int32_t slot) const {
+    switch (slot) {
+    case 0:
+        return back_rect_;
+    case 1:
+        return fwd_rect_;
+    case 2:
+        return crumb_root_rect_;
+    case 3:
+        return theme_rect_;
+    case 4:
+        return refresh_rect_;
+    default:
+        return gfx::Rect{0, 0, 0, 0};
+    }
+}
+
+void HeaderBar::move_focus_slot(int32_t delta) {
+    int32_t s = focus_slot_;
+    for (int i = 0; i < 5; i++) {
+        s = (s + delta + 5) % 5;
+        if (slot_enabled(s)) {
+            focus_slot_ = s;
+            invalidate();
+            return;
+        }
+    }
+}
+
+void HeaderBar::activate_focused_slot() {
+    if (!slot_enabled(focus_slot_)) return;
+    switch (focus_slot_) {
+    case 0:
+        if (on_back) on_back();
+        break;
+    case 1:
+        if (on_forward) on_forward();
+        break;
+    case 2:
+        if (on_crumb_root) on_crumb_root();
+        break;
+    case 3:
+        if (on_toggle_theme) on_toggle_theme();
+        break;
+    case 4:
+        if (on_refresh) on_refresh();
+        break;
+    default:
+        break;
+    }
+}
+
+bool HeaderBar::on_key(const ui::KeyEvent &ev) {
+    if (ev.kind != ui::KeyEventKind::Down) {
+        return false;
+    }
+    if (ev.keycode == KEY_RIGHT) {
+        move_focus_slot(1);
+        return true;
+    }
+    if (ev.keycode == KEY_LEFT) {
+        move_focus_slot(-1);
+        return true;
+    }
+    if (ev.keycode == KEY_HOME) {
+        for (int32_t s = 0; s < 5; s++) {
+            if (slot_enabled(s)) {
+                focus_slot_ = s;
+                invalidate();
+                break;
+            }
+        }
+        return true;
+    }
+    if (ev.keycode == KEY_END) {
+        focus_slot_ = 4;
+        invalidate();
+        return true;
+    }
+    if (ev.keycode == KEY_ENTER || ev.keycode == KEY_KPENTER || ev.keycode == KEY_SPACE) {
+        activate_focused_slot();
+        return true;
+    }
+    return false;
+}
+
+void HeaderBar::on_focus_changed(bool focused) {
+    if (focused && !slot_enabled(focus_slot_)) {
+        for (int32_t s = 0; s < 5; s++) {
+            if (slot_enabled(s)) {
+                focus_slot_ = s;
+                break;
+            }
+        }
+    }
+    invalidate();
 }
 
 bool HeaderBar::on_pointer(const ui::PointerEvent &ev) {
@@ -613,7 +760,10 @@ SearchPalette::SearchPalette()
       suppress_change_(false),
       selected_idx_(0),
       hovered_idx_(-1),
+      scroll_offset_(0),
+      hover_esc_(false),
       panel_rect_{0, 0, 0, 0},
+      esc_rect_{0, 0, 0, 0},
       list_rect_{0, 0, 0, 0} {
     set_visible(false);
     input_->on_change = [this](const ui::String &text) {
@@ -637,8 +787,7 @@ void SearchPalette::open(ui::WidgetHost *host) {
     open_ = true;
     hovered_idx_ = -1;
     input_->set_placeholder(
-        loc_str("Search settings, keywords, or shortcuts...",
-                "Buscar ajustes, palabras clave o atajos..."));
+        tr("settings.nav.search_settings_keywords_or_shortcut"));
     suppress_change_ = true;
     input_->set_text("");
     suppress_change_ = false;
@@ -676,12 +825,32 @@ void SearchPalette::set_query(const char *text) {
 void SearchPalette::run_query(const char *text) {
     hits_.clear();
     if (index_) {
-        index_->query(text, hits_, MAX_VISIBLE_RESULTS);
+        index_->query(text, hits_, MAX_QUERY_RESULTS);
     }
     selected_idx_ = hits_.empty() ? -1 : 0;
     hovered_idx_ = -1;
+    scroll_offset_ = 0;
     layout_panel();
     invalidate();
+}
+
+void SearchPalette::ensure_selection_visible() {
+    if (selected_idx_ < 0 || hits_.empty()) {
+        scroll_offset_ = 0;
+        return;
+    }
+    int32_t vis = static_cast<int32_t>(MAX_VISIBLE_RESULTS);
+    int32_t row_h = 50;
+    if (list_rect_.h > 0) {
+        vis = ui::max(1, (list_rect_.h - 10) / row_h);
+    }
+    if (selected_idx_ < scroll_offset_) {
+        scroll_offset_ = selected_idx_;
+    } else if (selected_idx_ >= scroll_offset_ + vis) {
+        scroll_offset_ = selected_idx_ - vis + 1;
+    }
+    int32_t max_off = ui::max(0, static_cast<int32_t>(hits_.size()) - vis);
+    scroll_offset_ = ui::clamp(scroll_offset_, 0, max_off);
 }
 
 void SearchPalette::move_selection(int32_t delta) {
@@ -695,6 +864,8 @@ void SearchPalette::move_selection(int32_t delta) {
     } else {
         selected_idx_ = (selected_idx_ + delta % n + n) % n;
     }
+    ensure_selection_visible();
+    layout_panel();
     invalidate();
 }
 
@@ -734,7 +905,8 @@ void SearchPalette::layout_panel() {
     int32_t top_bar_h = 54;
     int32_t footer_h = 28;
     int32_t row_h = 50;
-    int32_t list_h = hits_.empty() ? 76 : static_cast<int32_t>(hits_.size()) * row_h + 10;
+    size_t vis_count = ui::min(hits_.size(), MAX_VISIBLE_RESULTS);
+    int32_t list_h = hits_.empty() ? 76 : static_cast<int32_t>(vis_count) * row_h + 10;
     int32_t max_list_h = ui::max(76, bounds_.h - 140 - top_bar_h - footer_h);
     if (list_h > max_list_h) {
         list_h = max_list_h;
@@ -747,13 +919,18 @@ void SearchPalette::layout_panel() {
     }
 
     panel_rect_ = gfx::Rect{px, py, pw, ph};
+    esc_rect_ = gfx::Rect{panel_rect_.x + panel_rect_.w - 44, panel_rect_.y + 17, 32, 20};
     if (input_) {
         input_->arrange(gfx::Rect{px + 40, py + 11, ui::max(80, pw - 96), 32});
     }
     list_rect_ = gfx::Rect{px + 6, py + top_bar_h + 1, ui::max(0, pw - 12), list_h};
 
+    int32_t max_vis = ui::max(1, (list_h - 10) / row_h);
+    int32_t max_off = ui::max(0, static_cast<int32_t>(hits_.size()) - max_vis);
+    scroll_offset_ = ui::clamp(scroll_offset_, 0, max_off);
+
     row_rects_.clear();
-    int32_t ry = list_rect_.y + 5;
+    int32_t ry = list_rect_.y + 5 - scroll_offset_ * row_h;
     for (size_t i = 0; i < hits_.size(); i++) {
         row_rects_.push_back(gfx::Rect{list_rect_.x, ry, list_rect_.w, row_h - 2});
         ry += row_h;
@@ -788,8 +965,8 @@ void SearchPalette::paint(ui::PaintContext &ctx) {
     /* Top search icon and Esc keycap badge. */
     ui::icons().draw(ctx, "search", panel_rect_.x + 15, panel_rect_.y + 19, 16, th.accent);
 
-    gfx::Rect esc_cap{panel_rect_.x + panel_rect_.w - 44, panel_rect_.y + 17, 32, 20};
-    ctx.fill_rounded_rect(esc_cap, 4, th.ctrl_hover);
+    gfx::Rect esc_cap = esc_rect_;
+    ctx.fill_rounded_rect(esc_cap, 4, hover_esc_ ? th.ctrl_pressed : th.ctrl_hover);
     ctx.stroke_rounded_rect(esc_cap, 4, 1, th.divider);
     const gfx::Font *fm = ui::fonts().get(ui::FontRole::Mono, 10u, ctx.scale_120());
     if (fm && fm->valid()) {
@@ -816,8 +993,7 @@ void SearchPalette::paint(ui::PaintContext &ctx) {
         if (hits_.empty()) {
             if (fc && fc->valid()) {
                 const char *msg =
-                    loc_str("No matching settings found. Try another keyword.",
-                            "No se encontraron ajustes. Probá con otra palabra clave.");
+                    tr("settings.nav.no_matching_settings_found_try_anoth");
                 gfx::TextMetrics mm = ui::fonts().measure(ui::FontRole::Regular, 11u, msg, strlen(msg));
                 ctx.draw_text(*fc, list_rect_.x + (list_rect_.w - mm.width) / 2,
                               list_rect_.y + (list_rect_.h - lh_c) / 2, msg, th.text_secondary);
@@ -830,6 +1006,9 @@ void SearchPalette::paint(ui::PaintContext &ctx) {
                     continue;
                 }
                 const gfx::Rect &r = row_rects_[i];
+                if (r.y + r.h <= list_rect_.y || r.y >= list_rect_.y + list_rect_.h) {
+                    continue;
+                }
                 bool sel = (static_cast<int32_t>(i) == selected_idx_);
                 bool hov = (static_cast<int32_t>(i) == hovered_idx_);
                 if (sel || hov) {
@@ -870,9 +1049,20 @@ void SearchPalette::paint(ui::PaintContext &ctx) {
                 }
 
                 int32_t tx = ib.x + ib.w + 10;
-                const char *title = es ? it->title_es.c_str() : it->title_en.c_str();
-                const char *cat = es ? it->category_es.c_str() : it->category_en.c_str();
-                const char *desc = es ? it->desc_es.c_str() : it->desc_en.c_str();
+                const char *title_fb = es ? it->title_es.c_str() : it->title_en.c_str();
+                const char *cat_fb = es ? it->category_es.c_str() : it->category_en.c_str();
+                const char *desc_fb = es ? it->desc_es.c_str() : it->desc_en.c_str();
+                const char *title = title_fb;
+                const char *cat = cat_fb;
+                const char *desc = desc_fb;
+                if (!it->setting_id.empty()) {
+                    ui::String tk = ui::String::format("settings.search.%s.title", it->setting_id.c_str());
+                    ui::String ck = ui::String::format("settings.search.%s.cat", it->setting_id.c_str());
+                    ui::String dk = ui::String::format("settings.search.%s.desc", it->setting_id.c_str());
+                    title = tr_or(tk.c_str(), title_fb);
+                    cat = tr_or(ck.c_str(), cat_fb);
+                    desc = tr_or(dk.c_str(), desc_fb);
+                }
                 ui::String sub = (cat[0] && desc[0])
                                      ? ui::String::format("%s · %s", cat, desc)
                                      : ui::String(cat[0] ? cat : desc);
@@ -896,8 +1086,7 @@ void SearchPalette::paint(ui::PaintContext &ctx) {
     ctx.fill_rect(gfx::Rect{panel_rect_.x + 1, fy, panel_rect_.w - 2, 1}, th.divider);
     if (fc && fc->valid()) {
         const char *fmsg =
-            loc_str("Up/Down Navigate  ·  Enter Jump to setting  ·  Esc Close",
-                    "Arriba/Abajo Navegar  ·  Enter Ir al ajuste  ·  Esc Cerrar");
+            tr("settings.nav.up_down_navigate_enter_jump_to_setti");
         ctx.draw_text(*fc, panel_rect_.x + 14, fy + (28 - lh_c) / 2, fmsg, th.text_secondary);
     }
 }
@@ -918,8 +1107,10 @@ bool SearchPalette::on_pointer(const ui::PointerEvent &ev) {
     }
     if (ev.kind == ui::PointerEventKind::Motion || ev.kind == ui::PointerEventKind::Enter) {
         int32_t r = row_at_point(ev.x, ev.y);
-        if (r != hovered_idx_) {
+        bool he = pt_in_r(esc_rect_, ev.x, ev.y);
+        if (r != hovered_idx_ || he != hover_esc_) {
             hovered_idx_ = r;
+            hover_esc_ = he;
             if (r >= 0) {
                 selected_idx_ = r;
             }
@@ -928,7 +1119,7 @@ bool SearchPalette::on_pointer(const ui::PointerEvent &ev) {
         return true;
     }
     if (ev.kind == ui::PointerEventKind::Down && ev.button == ui::MouseButton::Left) {
-        if (!pt_in_r(panel_rect_, ev.x, ev.y)) {
+        if (!pt_in_r(panel_rect_, ev.x, ev.y) || pt_in_r(esc_rect_, ev.x, ev.y)) {
             close();
             return true;
         }

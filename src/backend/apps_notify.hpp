@@ -39,7 +39,7 @@ struct NotifyStatus {
 
 struct AppsNotifyPaths {
     const char *sys_apps_dir = "/usr/share/apps";
-    const char *fallback_apps_dir = "../../os/share/apps";
+    const char *fallback_apps_dir = ""; /* Empty resolves via BRISA_OS_DIR/exe dir. */
     const char *user_apps_dir = ""; /* Optional override; defaults to sandbox or ~/.local/share/apps */
     const char *pins_path = "";     /* Optional override; defaults to runtime_dir/desktop-pins.conf */
     const char *notify_sock = "";   /* Optional override; defaults to $XDG_RUNTIME_DIR/notify.sock */

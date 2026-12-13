@@ -31,12 +31,12 @@ namespace {
 const char *theme_label_localized(ui::ThemeMode m) {
     switch (m) {
     case ui::ThemeMode::Dark:
-        return loc_str("Dark", "Oscuro");
+        return tr("settings.core.dark");
     case ui::ThemeMode::HighContrast:
-        return loc_str("High Contrast", "Alto contraste");
+        return tr("settings.core.high_contrast");
     case ui::ThemeMode::Light:
     default:
-        return loc_str("Light", "Claro");
+        return tr("settings.core.light");
     }
 }
 
@@ -67,14 +67,13 @@ class TypographyPreviewCard : public ui::Widget {
                                     ui::max(0, bounds_.h - 16)})) {
             if (ft && ft->valid()) {
                 ctx.draw_text(*ft, x, y,
-                              loc_str("BrisaOS Live Text Preview", "Vista previa de texto BrisaOS"),
+                              tr("settings.core.brisaos_live_text_preview"),
                               th.text_primary);
                 y += ui::phys_to_logical(ft->line_height(), ctx.scale_120()) + 6;
             }
             if (fb && fb->valid()) {
                 ctx.draw_text(*fb, x, y,
-                              loc_str("Adjusting Text Scale resizes every control and label live.",
-                                      "Cambiar la escala redimensiona todos los textos al instante."),
+                              tr("settings.core.adjusting_text_scale_resizes_every_c"),
                               th.text_primary);
                 y += ui::phys_to_logical(fb->line_height(), ctx.scale_120()) + 5;
             }
@@ -82,7 +81,7 @@ class TypographyPreviewCard : public ui::Widget {
                 int32_t pct = static_cast<int32_t>(ui::fonts().text_scale() * 100.0f + 0.5f);
                 ui::String cap = ui::String::format(
                     "%s: %d%% · Inter + Cascadia Mono",
-                    loc_str("Active text scale", "Escala de texto activa"), pct);
+                    tr("settings.core.active_text_scale"), pct);
                 ctx.draw_text(*fc, x, y, cap.c_str(), th.text_secondary);
             }
             ctx.pop_clip();
@@ -114,15 +113,14 @@ class HomePage : public SettingsPage {
 
         /* Hero device banner card. */
         hero_card_ = new SettingCard("desktop", "BrisaOS", "");
-        copy_btn_ = new ui::Button(loc_str("Copy specs", "Copiar datos"), ui::ButtonVariant::Standard);
+        copy_btn_ = new ui::Button(tr("settings.core.copy_specs"), ui::ButtonVariant::Standard);
         copy_btn_->set_icon_name("copy");
         copy_btn_->on_click = [this]() { copy_specs(); };
         hero_card_->set_trailing(copy_btn_);
         col->add_child(hero_card_);
 
-        sec_quick_ = new SectionHeader(loc_str("Quick Controls", "Controles rápidos"),
-                                       loc_str("Press Ctrl+K to search anything",
-                                               "Presioná Ctrl+K para buscar todo"));
+        sec_quick_ = new SectionHeader(tr("settings.core.quick_controls"),
+                                       tr("settings.core.press_ctrl_k_to_search_anything"));
         col->add_child(sec_quick_);
 
         dark_card_ = new SettingCard("moon", "", "");
@@ -150,8 +148,8 @@ class HomePage : public SettingsPage {
             if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
             if (ctx_ && ctx_->show_toast) {
                 ctx_->show_toast(
-                    on ? loc_str("High Contrast enabled", "Alto contraste activado")
-                       : loc_str("High Contrast disabled", "Alto contraste desactivado"),
+                    on ? tr("settings.core.high_contrast_enabled")
+                       : tr("settings.core.high_contrast_disabled"),
                     false, [this, prev]() {
                         ui::a11y().set_high_contrast(prev);
                         if (ctx_ && ctx_->config) {
@@ -167,7 +165,7 @@ class HomePage : public SettingsPage {
         hc_card_->set_trailing(hc_sw_);
         col->add_child(hc_card_);
 
-        sec_explore_ = new SectionHeader(loc_str("Explore Settings", "Explorar configuración"));
+        sec_explore_ = new SectionHeader(tr("settings.core.explore_settings"));
         col->add_child(sec_explore_);
 
         row_pers_ = new ActionRow("star", "", "");
@@ -246,9 +244,9 @@ class HomePage : public SettingsPage {
         ui::String sub = ui::String::format("%s %s (%s) · %d %s · %s RAM · %s %s",
                                             s.kernel_name.c_str(), s.kernel_release.c_str(),
                                             s.arch.c_str(), s.cpu_cores,
-                                            loc_str("cores", "núcleos"),
+                                            tr("settings.core.cores"),
                                             format_kib_human(s.mem_total_kb).c_str(),
-                                            loc_str("Up", "Activo"), up.c_str());
+                                            tr("settings.core.up"), up.c_str());
         hero_card_->set_title(title.c_str());
         hero_card_->set_subtitle(sub.c_str());
 
@@ -270,7 +268,7 @@ class HomePage : public SettingsPage {
             NetworkSnapshot net = collect_network_info(ctx_ ? ctx_->config : nullptr,
                                                        NetworkPaths(), false);
             row_network_->set_value_text(
-                net.online ? loc_str("Online", "Conectado") : loc_str("Offline", "Sin red"),
+                net.online ? tr("settings.core.online") : tr("settings.net.offline"),
                 net.online ? PillTone::Success : PillTone::Neutral);
         }
         if (row_devices_) {
@@ -281,12 +279,11 @@ class HomePage : public SettingsPage {
         }
         if (row_apps_) {
             ui::Vec<AppEntryInfo> apps = collect_registered_apps(ctx_ ? ctx_->config : nullptr);
-            ui::String ap = ui::String::format("%zu %s", apps.size(), loc_str("apps", "apps"));
+            ui::String ap = ui::String::format("%zu %s", apps.size(), tr("settings.core.apps"));
             row_apps_->set_value_text(ap.c_str(), PillTone::Neutral);
         }
         if (row_lang_) {
-            row_lang_->set_value_text(is_spanish_locale() ? "Español" : "English",
-                                      PillTone::Neutral);
+            row_lang_->set_value_text(settings_language_name(), PillTone::Neutral);
         }
         if (row_a11y_) {
             int32_t pct = static_cast<int32_t>(ui::fonts().text_scale() * 100.0f + 0.5f);
@@ -309,67 +306,55 @@ class HomePage : public SettingsPage {
         if (row_lock_) {
             AuthProfile ap = load_auth_profile(ctx_ ? ctx_->config : nullptr);
             row_lock_->set_value_text(
-                ap.password_required ? loc_str("Protected", "Protegido")
-                                     : loc_str("No password", "Sin clave"),
+                ap.password_required ? tr("settings.core.protected")
+                                     : tr("settings.core.no_password"),
                 ap.password_required ? PillTone::Success : PillTone::Neutral);
         }
     }
 
     void refresh_locale() override {
         if (!sec_quick_) return;
-        if (copy_btn_) copy_btn_->set_label(loc_str("Copy specs", "Copiar datos"));
-        sec_quick_->set_title(loc_str("Quick Controls", "Controles rápidos"));
+        if (copy_btn_) copy_btn_->set_label(tr("settings.core.copy_specs"));
+        sec_quick_->set_title(tr("settings.core.quick_controls"));
         sec_quick_->set_right_note(
-            loc_str("Press Ctrl+K to search anything", "Presioná Ctrl+K para buscar todo"));
-        dark_card_->set_title(loc_str("Dark Mode", "Modo oscuro"));
+            tr("settings.core.press_ctrl_k_to_search_anything"));
+        dark_card_->set_title(tr("settings.core.dark_mode"));
         dark_card_->set_subtitle(
-            loc_str("Switch between Light and Dark Fluent surfaces",
-                    "Alternar entre superficies Fluent claras y oscuras"));
-        hc_card_->set_title(loc_str("High Contrast", "Alto contraste"));
+            tr("settings.core.switch_between_light_and_dark_fluent"));
+        hc_card_->set_title(tr("settings.core.high_contrast"));
         hc_card_->set_subtitle(
-            loc_str("WCAG AAA pure-black theme with bold outlines",
-                    "Tema WCAG AAA negro puro con bordes destacados"));
-        sec_explore_->set_title(loc_str("Explore Settings", "Explorar configuración"));
-        row_pers_->set_title(loc_str("Personalization", "Personalización"));
+            tr("settings.core.wcag_aaa_pure_black_theme_with_bold"));
+        sec_explore_->set_title(tr("settings.core.explore_settings"));
+        row_pers_->set_title(tr("settings.core.personalization"));
         row_pers_->set_subtitle(
-            loc_str("Live desktop preview, theme, accent colors, and wallpapers",
-                    "Vista previa, tema, colores de acento y fondos de pantalla"));
-        row_display_->set_title(loc_str("Display", "Pantalla"));
+            tr("settings.core.live_desktop_preview_theme_accent_co"));
+        row_display_->set_title(tr("settings.core.display"));
         row_display_->set_subtitle(
-            loc_str("Connected monitors, HiDPI scaling, and screen brightness",
-                    "Monitores conectados, escala HiDPI y brillo de pantalla"));
-        row_network_->set_title(loc_str("Network & Firewall", "Red y firewall"));
+            tr("settings.core.connected_monitors_hidpi_scaling_and"));
+        row_network_->set_title(tr("settings.core.network_firewall"));
         row_network_->set_subtitle(
-            loc_str("Interfaces, DHCP leases, DNS resolvers, and fwctl rules",
-                    "Interfaces, concesiones DHCP, DNS y reglas de fwctl"));
-        row_devices_->set_title(loc_str("Devices & Input", "Dispositivos y entrada"));
+            tr("settings.core.interfaces_dhcp_leases_dns_resolvers"));
+        row_devices_->set_title(tr("settings.core.devices_input"));
         row_devices_->set_subtitle(
-            loc_str("Keyboards, keymaps, repeat rate, USB drives, and modules",
-                    "Teclados, distribución, repetición, unidades USB y módulos"));
-        row_apps_->set_title(loc_str("Apps & Notifications", "Apps y notificaciones"));
+            tr("settings.core.keyboards_keymaps_repeat_rate_usb_dr"));
+        row_apps_->set_title(tr("settings.core.apps_notifications"));
         row_apps_->set_subtitle(
-            loc_str("Installed apps, pins, file associations, and Do Not Disturb",
-                    "Apps instaladas, anclados, asociaciones y No molestar"));
-        row_lang_->set_title(loc_str("Time & Language", "Hora e idioma"));
+            tr("settings.core.installed_apps_pins_file_association"));
+        row_lang_->set_title(tr("settings.core.time_language"));
         row_lang_->set_subtitle(
-            loc_str("Interface language (English / Spanish) and system clock",
-                    "Idioma de la interfaz (Inglés / Español) y reloj del sistema"));
-        row_a11y_->set_title(loc_str("Accessibility", "Accesibilidad"));
+            tr("settings.core.interface_language_english_spanish_a"));
+        row_a11y_->set_title(tr("settings.core.accessibility"));
         row_a11y_->set_subtitle(
-            loc_str("Text scaling, reduced motion, focus rings, and shortcuts",
-                    "Escala de texto, movimiento reducido, foco y atajos"));
-        row_sys_->set_title(loc_str("System", "Sistema"));
+            tr("settings.core.text_scaling_reduced_motion_focus_ri"));
+        row_sys_->set_title(tr("settings.core.system"));
         row_sys_->set_subtitle(
-            loc_str("Hardware, memory, zram, storage, services, and power",
-                    "Hardware, memoria, zram, almacenamiento, servicios y energía"));
-        row_storage_->set_title(loc_str("Storage & Drives", "Almacenamiento y unidades"));
+            tr("settings.core.hardware_memory_zram_storage_service"));
+        row_storage_->set_title(tr("settings.core.storage_drives"));
         row_storage_->set_subtitle(
-            loc_str("Mounted partitions, disk space, and USB ejection",
-                    "Particiones montadas, espacio en disco y expulsión USB"));
-        row_lock_->set_title(loc_str("Lock Screen", "Pantalla de bloqueo"));
+            tr("settings.core.mounted_partitions_disk_space_and_us"));
+        row_lock_->set_title(tr("settings.core.lock_screen"));
         row_lock_->set_subtitle(
-            loc_str("Display name and Win+L lock password",
-                    "Nombre visible y contraseña de bloqueo Win+L"));
+            tr("settings.core.display_name_and_win_l_lock_password"));
         on_refresh();
     }
 
@@ -380,7 +365,7 @@ class HomePage : public SettingsPage {
         ui::clipboard().set_text(clip.c_str());
         if (ctx_ && ctx_->show_toast) {
             ctx_->show_toast(
-                loc_str("System specs copied to clipboard", "Datos del sistema copiados"), false,
+                tr("settings.core.system_specs_copied_to_clipboard"), false,
                 nullptr);
         }
     }
@@ -398,7 +383,7 @@ class HomePage : public SettingsPage {
         if (ctx_ && ctx_->on_theme_changed) ctx_->on_theme_changed();
         if (ctx_ && ctx_->show_toast) {
             ui::String msg = ui::String::format(
-                "%s: %s", loc_str("Theme changed to", "Tema cambiado a"),
+                "%s: %s", tr("settings.core.theme_changed_to"),
                 theme_label_localized(next));
             ctx_->show_toast(msg.c_str(), false, [this, prev]() {
                 if (prev == ui::ThemeMode::HighContrast) {
@@ -447,6 +432,7 @@ class HomePage : public SettingsPage {
 class TimeLangPage : public SettingsPage {
   public:
     ~TimeLangPage() override {
+        stop_clock_timer();
         if (time_dlg_) {
             if (time_dlg_->is_open()) time_dlg_->close();
             delete time_dlg_;
@@ -472,7 +458,7 @@ class TimeLangPage : public SettingsPage {
         col->set_gap(10);
         col->set_cross_align(ui::Align::Stretch);
 
-        sec_clock_ = new SectionHeader(loc_str("Date & Time", "Fecha y hora"));
+        sec_clock_ = new SectionHeader(tr("settings.core.date_time"));
         col->add_child(sec_clock_);
 
         clock_card_ = new SettingCard("info", "", "");
@@ -480,7 +466,7 @@ class TimeLangPage : public SettingsPage {
         clock_trail->set_gap(8);
         clock_trail->set_cross_align(ui::Align::Center);
         tz_pill_ = new StatusPill("UTC", PillTone::Accent, true, false);
-        set_time_btn_ = new ui::Button(loc_str("Set time...", "Fijar hora..."),
+        set_time_btn_ = new ui::Button(tr("settings.core.set_time"),
                                        ui::ButtonVariant::Standard);
         set_time_btn_->on_click = [this]() { open_set_time_dialog(); };
         clock_trail->add_child(tz_pill_);
@@ -517,7 +503,7 @@ class TimeLangPage : public SettingsPage {
             rebuild_filtered_zones();
         };
         tz_search_box_ = new ui::TextBox(
-            loc_str("Search city or region...", "Buscar ciudad o región..."));
+            tr("settings.core.search_city_or_region"));
         tz_search_box_->set_flex(1.0f);
         tz_search_box_->on_change = [this](const ui::String &) {
             if (suppress_) return;
@@ -527,17 +513,19 @@ class TimeLangPage : public SettingsPage {
         filter_row->add_child(tz_search_box_);
         tz_body->add_child(filter_row);
 
+        tz_zone_list_ = new ui::ListView();
+        tz_zone_list_->set_fixed_height(176);
+        tz_body->add_child(tz_zone_list_);
+
         auto *pick_row = new ui::Row();
+        pick_row->set_main_align(ui::MainAlign::SpaceBetween);
         pick_row->set_gap(8);
         pick_row->set_cross_align(ui::Align::Center);
-        tz_zone_combo_ = new ui::ComboBox();
-        tz_zone_combo_->set_flex(1.0f);
         tz_count_lbl_ = new ui::Label("", ui::TextStyle::Caption);
         tz_count_lbl_->set_secondary(true);
-        apply_tz_btn_ = new ui::Button(loc_str("Apply zone", "Aplicar zona"),
+        apply_tz_btn_ = new ui::Button(tr("settings.core.apply_zone"),
                                        ui::ButtonVariant::Accent);
         apply_tz_btn_->on_click = [this]() { apply_selected_zone(); };
-        pick_row->add_child(tz_zone_combo_);
         pick_row->add_child(tz_count_lbl_);
         pick_row->add_child(apply_tz_btn_);
         tz_body->add_child(pick_row);
@@ -545,7 +533,7 @@ class TimeLangPage : public SettingsPage {
         auto *quick_row = new ui::Row();
         quick_row->set_gap(6);
         quick_row->set_cross_align(ui::Align::Center);
-        tz_quick_lbl_ = new ui::Label(loc_str("Quick:", "Rápidas:"), ui::TextStyle::Caption);
+        tz_quick_lbl_ = new ui::Label(tr("settings.core.quick"), ui::TextStyle::Caption);
         tz_quick_lbl_->set_secondary(true);
         quick_row->add_child(tz_quick_lbl_);
         static constexpr const char *QUICK_ZONES[] = {
@@ -564,7 +552,7 @@ class TimeLangPage : public SettingsPage {
 
         col->add_child(tz_exp_);
 
-        sec_lang_ = new SectionHeader(loc_str("Language & Catalogs", "Idioma y catálogos"));
+        sec_lang_ = new SectionHeader(tr("settings.core.language_catalogs"));
         col->add_child(sec_lang_);
 
         lang_card_ = new SettingCard("globe", "", "");
@@ -573,15 +561,6 @@ class TimeLangPage : public SettingsPage {
         lang_combo_->on_change = [this](int32_t idx) {
             if (suppress_ || idx < 0 || static_cast<size_t>(idx) >= catalogs_.size()) return;
             const char *code = catalogs_[static_cast<size_t>(idx)].code.c_str();
-            if (strcmp(code, "en") != 0 && strcmp(code, "es") != 0) {
-                if (ctx_ && ctx_->show_toast) {
-                    ctx_->show_toast(
-                        loc_str("Built-in UI strings currently support English and Español",
-                                "La interfaz integrada actualmente soporta Inglés y Español"),
-                        true, nullptr);
-                }
-                return;
-            }
             ui::String prev(settings_locale());
             set_settings_locale(code);
             if (ctx_ && ctx_->config) {
@@ -590,10 +569,11 @@ class TimeLangPage : public SettingsPage {
             }
             if (ctx_ && ctx_->on_locale_changed) ctx_->on_locale_changed();
             if (ctx_ && ctx_->show_toast) {
+                ui::String msg = ui::String::format(
+                    "%s: %s", tr("settings.core.display_language"),
+                    catalogs_[static_cast<size_t>(idx)].display_name.c_str());
                 ctx_->show_toast(
-                    strcmp(code, "es") == 0 ? "Idioma cambiado a Español"
-                                            : "Display language set to English",
-                    false, [this, prev]() {
+                    msg.c_str(), false, [this, prev]() {
                         set_settings_locale(prev.c_str());
                         if (ctx_ && ctx_->config) {
                             ctx_->config->set_string("locale.lang", prev.c_str());
@@ -615,24 +595,22 @@ class TimeLangPage : public SettingsPage {
     void on_enter() override {
         load_zones_and_catalogs();
         on_refresh();
+        start_clock_timer();
+    }
+
+    void on_leave() override {
+        stop_clock_timer();
+        if (time_dlg_ && time_dlg_->is_open()) {
+            time_dlg_->close(ui::DialogResult::Cancel);
+        }
     }
 
     void on_refresh() override {
         if (!clock_card_) return;
+        refresh_clock_only();
+
         TimeLocalePaths paths = default_time_locale_paths(ctx_ ? ctx_->config : nullptr);
         TimeSnapshot ts = collect_time_snapshot(paths, ctx_ ? ctx_->config : nullptr);
-
-        ui::String title =
-            ui::String::format("%s  ·  %s", ts.local_time_str.c_str(), ts.local_date_str.c_str());
-        ui::String sub = ui::String::format("%s: %s  ·  %s: %s",
-                                            loc_str("Universal time", "Hora universal"),
-                                            ts.utc_str.c_str(),
-                                            loc_str("Zone", "Zona"), ts.current_zone.c_str());
-        clock_card_->set_title(title.c_str());
-        clock_card_->set_subtitle(sub.c_str());
-        if (tz_pill_) tz_pill_->set_text(ts.tz_abbr.c_str());
-        if (tz_exp_) tz_exp_->set_summary_pill(ts.current_zone.c_str(), PillTone::Accent);
-
         suppress_ = true;
         if (format24_sw_) format24_sw_->set_on(ts.use_24h);
         if (lang_combo_) {
@@ -708,9 +686,7 @@ class TimeLangPage : public SettingsPage {
             it.category_en = "Time & Language";
             it.category_es = "Hora e idioma";
             it.keywords = "language locale english spanish catalog idioma espanol ingles i18n";
-            it.value_provider = []() {
-                return ui::String(is_spanish_locale() ? "Español" : "English");
-            };
+            it.value_provider = []() { return ui::String(settings_language_name()); };
             index.add(ui::move(it));
         }
     }
@@ -739,24 +715,22 @@ class TimeLangPage : public SettingsPage {
 
     void refresh_locale() override {
         if (!sec_clock_) return;
-        sec_clock_->set_title(loc_str("Date & Time", "Fecha y hora"));
-        if (set_time_btn_) set_time_btn_->set_label(loc_str("Set time...", "Fijar hora..."));
-        format24_card_->set_title(loc_str("Use 24-Hour Clock", "Usar reloj de 24 horas"));
+        sec_clock_->set_title(tr("settings.core.date_time"));
+        if (set_time_btn_) set_time_btn_->set_label(tr("settings.core.set_time"));
+        format24_card_->set_title(tr("settings.core.use_24_hour_clock"));
         format24_card_->set_subtitle(
-            loc_str("Display hours 00-23 instead of 12-hour AM/PM",
-                    "Mostrar horas 00-23 en lugar de 12 horas AM/PM"));
-        tz_exp_->set_title(loc_str("Time Zone", "Zona horaria"));
+            tr("settings.core.display_hours_00_23_instead_of_12_ho"));
+        tz_exp_->set_title(tr("settings.core.time_zone"));
         tz_exp_->set_subtitle(
-            loc_str("Browse /usr/share/zoneinfo by region and apply atomically",
-                    "Explorar /usr/share/zoneinfo por región y aplicar atómicamente"));
+            tr("settings.core.browse_usr_share_zoneinfo_by_region"));
         if (tz_search_box_) {
             tz_search_box_->set_placeholder(
-                loc_str("Search city or region...", "Buscar ciudad o región..."));
+                tr("settings.core.search_city_or_region"));
         }
-        if (apply_tz_btn_) apply_tz_btn_->set_label(loc_str("Apply zone", "Aplicar zona"));
-        if (tz_quick_lbl_) tz_quick_lbl_->set_text(loc_str("Quick:", "Rápidas:"));
-        sec_lang_->set_title(loc_str("Language & Catalogs", "Idioma y catálogos"));
-        lang_card_->set_title(loc_str("Display Language", "Idioma de la interfaz"));
+        if (apply_tz_btn_) apply_tz_btn_->set_label(tr("settings.core.apply_zone"));
+        if (tz_quick_lbl_) tz_quick_lbl_->set_text(tr("settings.core.quick"));
+        sec_lang_->set_title(tr("settings.core.language_catalogs"));
+        lang_card_->set_title(tr("settings.core.display_language_2"));
 
         int32_t active_strings = 0;
         for (size_t i = 0; i < catalogs_.size(); i++) {
@@ -768,17 +742,16 @@ class TimeLangPage : public SettingsPage {
         ui::String lang_sub =
             active_strings > 0
                 ? ui::String::format("%zu %s · %d %s", catalogs_.size(),
-                                     loc_str("catalogs scanned", "catálogos detectados"),
-                                     active_strings, loc_str("strings", "cadenas"))
-                : ui::String(loc_str("Applies immediately across Brisa Settings and catalogs",
-                                     "Se aplica al instante en Brisa Settings y catálogos"));
+                                     tr("settings.core.catalogs_scanned"),
+                                     active_strings, tr("settings.core.strings"))
+                : ui::String(tr("settings.core.applies_immediately_across_brisa_set"));
         lang_card_->set_subtitle(lang_sub.c_str());
 
         suppress_ = true;
         if (tz_region_combo_ && !regions_.empty()) {
             int32_t sel = tz_region_combo_->selected_index();
             tz_region_combo_->clear_items();
-            tz_region_combo_->add_item(loc_str("All regions", "Todas las regiones"));
+            tz_region_combo_->add_item(tr("settings.core.all_regions"));
             for (size_t i = 0; i < regions_.size(); i++) {
                 tz_region_combo_->add_item(regions_[i].c_str());
             }
@@ -793,6 +766,34 @@ class TimeLangPage : public SettingsPage {
     }
 
   private:
+    void start_clock_timer() {
+        if (!ctx_ || !ctx_->loop || clock_timer_id_ != 0) return;
+        clock_timer_id_ = ctx_->loop->add_timer(1000u, 1000u, [this]() { refresh_clock_only(); });
+    }
+
+    void stop_clock_timer() {
+        if (ctx_ && ctx_->loop && clock_timer_id_ != 0) {
+            ctx_->loop->cancel_timer(clock_timer_id_);
+            clock_timer_id_ = 0;
+        }
+    }
+
+    void refresh_clock_only() {
+        if (!clock_card_) return;
+        TimeLocalePaths paths = default_time_locale_paths(ctx_ ? ctx_->config : nullptr);
+        TimeSnapshot ts = collect_time_snapshot(paths, ctx_ ? ctx_->config : nullptr);
+        ui::String title =
+            ui::String::format("%s  ·  %s", ts.local_time_str.c_str(), ts.local_date_str.c_str());
+        ui::String sub = ui::String::format("%s: %s  ·  %s: %s",
+                                            tr("settings.core.universal_time"),
+                                            ts.utc_str.c_str(),
+                                            tr("settings.core.zone"), ts.current_zone.c_str());
+        clock_card_->set_title(title.c_str());
+        clock_card_->set_subtitle(sub.c_str());
+        if (tz_pill_) tz_pill_->set_text(ts.tz_abbr.c_str());
+        if (tz_exp_) tz_exp_->set_summary_pill(ts.current_zone.c_str(), PillTone::Accent);
+    }
+
     void load_zones_and_catalogs() {
         TimeLocalePaths paths = default_time_locale_paths(ctx_ ? ctx_->config : nullptr);
         all_zones_ = scan_timezones(paths);
@@ -801,7 +802,7 @@ class TimeLangPage : public SettingsPage {
         suppress_ = true;
         if (tz_region_combo_) {
             tz_region_combo_->clear_items();
-            tz_region_combo_->add_item(loc_str("All regions", "Todas las regiones"));
+            tz_region_combo_->add_item(tr("settings.core.all_regions"));
             for (size_t i = 0; i < regions_.size(); i++) {
                 tz_region_combo_->add_item(regions_[i].c_str());
             }
@@ -820,7 +821,7 @@ class TimeLangPage : public SettingsPage {
     }
 
     void rebuild_filtered_zones() {
-        if (!tz_zone_combo_) return;
+        if (!tz_zone_list_) return;
         ui::String region_filter("All");
         if (tz_region_combo_ && tz_region_combo_->selected_index() > 0) {
             region_filter = tz_region_combo_->selected_text();
@@ -832,34 +833,31 @@ class TimeLangPage : public SettingsPage {
         ui::String current = detect_current_timezone(paths, ctx_ ? ctx_->config : nullptr);
 
         suppress_ = true;
-        tz_zone_combo_->clear_items();
-        size_t limit = filtered_zones_.size() > 80 ? 80 : filtered_zones_.size();
+        tz_zone_list_->clear_items();
         int32_t match_idx = 0;
-        for (size_t i = 0; i < limit; i++) {
+        for (size_t i = 0; i < filtered_zones_.size(); i++) {
             ui::String label = strcmp(filtered_zones_[i].id.c_str(), "UTC") == 0
                                    ? ui::String("UTC (Universal Coordinated Time)")
                                    : ui::String::format("%s — %s", filtered_zones_[i].id.c_str(),
                                                         filtered_zones_[i].city.c_str());
-            tz_zone_combo_->add_item(label.c_str());
+            tz_zone_list_->add_item(label.c_str());
             if (strcmp(filtered_zones_[i].id.c_str(), current.c_str()) == 0) {
                 match_idx = static_cast<int32_t>(i);
             }
         }
-        if (limit > 0) tz_zone_combo_->set_selected_index(match_idx);
+        if (!filtered_zones_.empty()) tz_zone_list_->set_selected_index(match_idx);
         suppress_ = false;
 
         if (tz_count_lbl_) {
-            ui::String c =
-                filtered_zones_.size() > limit
-                    ? ui::String::format("%zu/%zu", limit, filtered_zones_.size())
-                    : ui::String::format("%zu", filtered_zones_.size());
+            ui::String c = ui::String::format("%zu %s", filtered_zones_.size(),
+                                              tr("settings.core.zones"));
             tz_count_lbl_->set_text(c.c_str());
         }
     }
 
     void apply_selected_zone() {
-        if (!tz_zone_combo_ || filtered_zones_.empty()) return;
-        int32_t idx = tz_zone_combo_->selected_index();
+        if (!tz_zone_list_ || filtered_zones_.empty()) return;
+        int32_t idx = tz_zone_list_->selected_index();
         if (idx < 0 || static_cast<size_t>(idx) >= filtered_zones_.size()) return;
         apply_zone_id(filtered_zones_[static_cast<size_t>(idx)].id.c_str());
     }
@@ -871,8 +869,7 @@ class TimeLangPage : public SettingsPage {
         ui::String err;
         if (!apply_timezone(zone_id, ctx_ ? ctx_->config : nullptr, paths, &err)) {
             if (ctx_ && ctx_->show_toast) {
-                ctx_->show_toast(err.empty() ? loc_str("Failed to update time zone",
-                                                       "No se pudo cambiar la zona horaria")
+                ctx_->show_toast(err.empty() ? tr("settings.core.failed_to_update_time_zone")
                                              : err.c_str(),
                                  true, nullptr);
             }
@@ -881,7 +878,7 @@ class TimeLangPage : public SettingsPage {
         on_refresh();
         if (ctx_ && ctx_->show_toast) {
             ui::String msg =
-                ui::String::format("%s: %s", loc_str("Time zone set to", "Zona horaria"), zone_id);
+                ui::String::format("%s: %s", tr("settings.core.time_zone_set_to"), zone_id);
             ctx_->show_toast(msg.c_str(), false, [this, prev]() {
                 TimeLocalePaths p = default_time_locale_paths(ctx_ ? ctx_->config : nullptr);
                 apply_timezone(prev.c_str(), ctx_ ? ctx_->config : nullptr, p, nullptr);
@@ -906,63 +903,76 @@ class TimeLangPage : public SettingsPage {
             time_dlg_ = nullptr;
         }
         time_dlg_ = new ui::Dialog(
-            loc_str("Set System Date & Time", "Ajustar fecha y hora del sistema"));
+            tr("settings.core.set_system_date_time"));
 
         auto *body = new ui::Column();
         body->set_gap(8);
         body->set_cross_align(ui::Align::Stretch);
         body->set_fixed_width(340);
 
-        auto *d_lbl = new ui::Label(loc_str("Date (YYYY-MM-DD)", "Fecha (AAAA-MM-DD)"),
+        auto *d_lbl = new ui::Label(tr("settings.core.date_yyyy_mm_dd"),
                                     ui::TextStyle::Caption);
         auto *d_box = new ui::TextBox("YYYY-MM-DD");
         d_box->set_text(d_buf);
 
-        auto *t_lbl = new ui::Label(loc_str("Time (HH:MM:SS)", "Hora (HH:MM:SS)"),
+        auto *t_lbl = new ui::Label(tr("settings.core.time_hh_mm_ss"),
                                     ui::TextStyle::Caption);
         auto *t_box = new ui::TextBox("HH:MM:SS");
         t_box->set_text(t_buf);
 
         auto *hint = new ui::Label(
-            loc_str("Uses clock_settime(CLOCK_REALTIME) on live BrisaOS",
-                    "Usa clock_settime(CLOCK_REALTIME) en BrisaOS real"),
+            tr("settings.core.uses_clock_settime_clock_realtime_on"),
             ui::TextStyle::Caption);
         hint->set_secondary(true);
+
+        auto *err_lbl = new ui::Label("", ui::TextStyle::Caption);
+        err_lbl->set_color(ui::active_theme().danger);
+        err_lbl->set_visible(false);
 
         body->add_child(d_lbl);
         body->add_child(d_box);
         body->add_child(t_lbl);
         body->add_child(t_box);
         body->add_child(hint);
+        body->add_child(err_lbl);
         time_dlg_->set_content(body);
-        time_dlg_->set_buttons(loc_str("Apply", "Aplicar"), loc_str("Cancel", "Cancelar"));
+        time_dlg_->set_buttons(tr("settings.core.apply"), tr("settings.core.cancel"));
 
-        time_dlg_->on_result = [this, d_box, t_box](ui::DialogResult res) {
+        time_dlg_->on_result = [this, d_box, t_box, err_lbl](ui::DialogResult res) {
             if (res != ui::DialogResult::Primary) return;
             int y = 0, m = 0, d = 0, hh = 0, mm = 0, ss = 0;
             if (sscanf(d_box->text().c_str(), "%d-%d-%d", &y, &m, &d) != 3 ||
                 sscanf(t_box->text().c_str(), "%d:%d:%d", &hh, &mm, &ss) < 2) {
-                if (ctx_ && ctx_->show_toast) {
-                    ctx_->show_toast(
-                        loc_str("Use YYYY-MM-DD and HH:MM:SS", "Use AAAA-MM-DD y HH:MM:SS"), true,
-                        nullptr);
+                err_lbl->set_text(tr("settings.core.use_yyyy_mm_dd_and_hh_mm_ss"));
+                err_lbl->set_color(ui::active_theme().danger);
+                err_lbl->set_visible(true);
+                if (ctx_ && ctx_->host) {
+                    time_dlg_->show(ctx_->host);
+                    ctx_->host->set_focus(d_box, true);
                 }
                 return;
             }
             ui::String err;
             bool ok = apply_manual_datetime(y, m, d, hh, mm, ss, ctx_ ? ctx_->config : nullptr,
                                             true, &err);
-            if (ctx_ && ctx_->show_toast) {
-                if (ok) {
-                    ctx_->show_toast(loc_str("System clock updated", "Reloj del sistema actualizado"),
-                                     false, nullptr);
-                } else {
-                    ctx_->show_toast(err.c_str(), true, nullptr);
+            if (!ok) {
+                err_lbl->set_text(err.c_str());
+                err_lbl->set_color(ui::active_theme().danger);
+                err_lbl->set_visible(true);
+                if (ctx_ && ctx_->host) {
+                    time_dlg_->show(ctx_->host);
+                    ctx_->host->set_focus(d_box, true);
                 }
+                return;
+            }
+            if (ctx_ && ctx_->show_toast) {
+                ctx_->show_toast(tr("settings.core.system_clock_updated"),
+                                 false, nullptr);
             }
             on_refresh();
         };
         time_dlg_->show(ctx_->host);
+        ctx_->host->set_focus(d_box, true);
     }
 
     PageContext *ctx_ = nullptr;
@@ -976,7 +986,7 @@ class TimeLangPage : public SettingsPage {
     ExpanderCard *tz_exp_ = nullptr;
     ui::ComboBox *tz_region_combo_ = nullptr;
     ui::TextBox *tz_search_box_ = nullptr;
-    ui::ComboBox *tz_zone_combo_ = nullptr;
+    ui::ListView *tz_zone_list_ = nullptr;
     ui::Label *tz_count_lbl_ = nullptr;
     ui::Button *apply_tz_btn_ = nullptr;
     ui::Label *tz_quick_lbl_ = nullptr;
@@ -984,6 +994,7 @@ class TimeLangPage : public SettingsPage {
     SettingCard *lang_card_ = nullptr;
     ui::ComboBox *lang_combo_ = nullptr;
     ui::Dialog *time_dlg_ = nullptr;
+    uint64_t clock_timer_id_ = 0;
     ui::Vec<ui::String> regions_;
     ui::Vec<ZoneEntry> all_zones_;
     ui::Vec<ZoneEntry> filtered_zones_;
@@ -1015,7 +1026,7 @@ class AccessibilityPage : public SettingsPage {
         typo_preview_ = new TypographyPreviewCard();
         col->add_child(typo_preview_);
 
-        sec_vision_ = new SectionHeader(loc_str("Vision & Motion", "Visión y movimiento"));
+        sec_vision_ = new SectionHeader(tr("settings.core.vision_motion"));
         col->add_child(sec_vision_);
 
         scale_card_ = new SettingCard("accessibility", "", "");
@@ -1089,7 +1100,7 @@ class AccessibilityPage : public SettingsPage {
         focus_card_->set_trailing(focus_sw_);
         col->add_child(focus_card_);
 
-        sec_keys_ = new SectionHeader(loc_str("Keyboard Reference", "Referencia de teclado"));
+        sec_keys_ = new SectionHeader(tr("settings.core.keyboard_reference"));
         col->add_child(sec_keys_);
 
         shortcuts_exp_ = new ExpanderCard("terminal", "", "");
@@ -1149,8 +1160,8 @@ class AccessibilityPage : public SettingsPage {
             it.category_es = "Accesibilidad";
             it.keywords = "high contrast hc wcag vision alto contraste";
             it.value_provider = []() {
-                return ui::String(ui::a11y().high_contrast() ? loc_str("On", "Sí")
-                                                             : loc_str("Off", "No"));
+                return ui::String(ui::a11y().high_contrast() ? tr("settings.core.on")
+                                                             : tr("settings.core.off"));
             };
             index.add(ui::move(it));
         }
@@ -1167,8 +1178,8 @@ class AccessibilityPage : public SettingsPage {
             it.category_es = "Accesibilidad";
             it.keywords = "motion animation animaciones movimiento reducido";
             it.value_provider = []() {
-                return ui::String(ui::a11y().reduced_motion() ? loc_str("On", "Sí")
-                                                              : loc_str("Off", "No"));
+                return ui::String(ui::a11y().reduced_motion() ? tr("settings.core.on")
+                                                              : tr("settings.core.off"));
             };
             index.add(ui::move(it));
         }
@@ -1185,8 +1196,8 @@ class AccessibilityPage : public SettingsPage {
             it.category_es = "Accesibilidad";
             it.keywords = "focus ring keyboard tab outline foco teclado";
             it.value_provider = []() {
-                return ui::String(ui::a11y().always_show_focus_ring() ? loc_str("On", "Sí")
-                                                                      : loc_str("Off", "No"));
+                return ui::String(ui::a11y().always_show_focus_ring() ? tr("settings.core.on")
+                                                                      : tr("settings.core.off"));
             };
             index.add(ui::move(it));
         }
@@ -1233,29 +1244,23 @@ class AccessibilityPage : public SettingsPage {
 
     void refresh_locale() override {
         if (!sec_vision_) return;
-        sec_vision_->set_title(loc_str("Vision & Motion", "Visión y movimiento"));
-        scale_card_->set_title(loc_str("Text Scale", "Escala de texto"));
+        sec_vision_->set_title(tr("settings.core.vision_motion"));
+        scale_card_->set_title(tr("settings.core.text_scale"));
         scale_card_->set_subtitle(
-            loc_str("Resize UI labels and headings globally (75%–200%)",
-                    "Redimensionar etiquetas y títulos globalmente (75%–200%)"));
-        hc_card_->set_title(loc_str("High Contrast Mode", "Modo de alto contraste"));
+            tr("settings.core.resize_ui_labels_and_headings_global"));
+        hc_card_->set_title(tr("settings.core.high_contrast_mode"));
         hc_card_->set_subtitle(
-            loc_str("Restores your previous Light/Dark theme when turned off",
-                    "Restaura el tema Claro/Oscuro anterior al desactivarlo"));
-        motion_card_->set_title(loc_str("Reduced Motion", "Movimiento reducido"));
+            tr("settings.core.restores_your_previous_light_dark_th"));
+        motion_card_->set_title(tr("settings.core.reduced_motion"));
         motion_card_->set_subtitle(
-            loc_str("Complete animations immediately to reduce visual movement",
-                    "Completa las animaciones al instante para reducir movimiento"));
-        focus_card_->set_title(loc_str("Always Show Focus Rings", "Mostrar siempre anillos de foco"));
+            tr("settings.core.complete_animations_immediately_to_r"));
+        focus_card_->set_title(tr("settings.core.always_show_focus_rings"));
         focus_card_->set_subtitle(
-            loc_str("Show keyboard focus outlines even after pointer clicks",
-                    "Mostrar bordes de foco incluso al hacer clic con el mouse"));
-        sec_keys_->set_title(loc_str("Keyboard Reference", "Referencia de teclado"));
-        shortcuts_exp_->set_title(loc_str("BrisaOS Keyboard Shortcuts",
-                                          "Atajos de teclado de BrisaOS"));
+            tr("settings.core.show_keyboard_focus_outlines_even_af"));
+        sec_keys_->set_title(tr("settings.core.keyboard_reference"));
+        shortcuts_exp_->set_title(tr("settings.core.brisaos_keyboard_shortcuts"));
         shortcuts_exp_->set_subtitle(
-            loc_str("Global desktop, window snapping, and Settings shortcuts",
-                    "Atajos globales del escritorio, ajuste de ventanas y Configuración"));
+            tr("settings.core.global_desktop_window_snapping_and_s"));
         populate_shortcuts();
         on_refresh();
     }
@@ -1266,22 +1271,21 @@ class AccessibilityPage : public SettingsPage {
         shortcuts_exp_->body()->clear_children();
         struct KeyRef {
             const char *keys;
-            const char *en;
-            const char *es;
+            const char *desc_key;
         };
         static constexpr KeyRef REFS[] = {
-            {"Ctrl+K / Ctrl+F", "Open universal Settings search", "Abrir búsqueda universal"},
-            {"Alt+Left / Right", "Navigate Settings history Back / Forward", "Ir atrás / adelante"},
-            {"Ctrl+1..9", "Jump directly to a Settings section", "Saltar a una sección"},
-            {"Ctrl+R / F5", "Refresh live system status", "Refrescar estado en vivo"},
-            {"Win", "Toggle Start menu", "Abrir / cerrar menú Inicio"},
-            {"Win+E", "Launch Brisa Files (Explorer)", "Abrir Explorador de archivos"},
-            {"Win+D", "Toggle Show Desktop", "Mostrar / restaurar escritorio"},
-            {"Win+L", "Lock session immediately", "Bloquear sesión"},
-            {"Win+Tab", "Open Task View (virtual desktops)", "Vista de tareas (escritorios)"},
-            {"Alt+Tab", "Cycle open windows", "Cambiar entre ventanas"},
-            {"Win+Arrows", "Snap active window to half / quadrant", "Acoplar ventana activa"},
-            {"Ctrl+Alt+F1..F3", "Switch between graphical desktop and TTYs", "Cambiar entre escritorio y TTY"},
+            {"Ctrl+K / Ctrl+F", "settings.a11y.shortcut_0"},
+            {"Alt+Left / Right", "settings.a11y.shortcut_1"},
+            {"Ctrl+1..9", "settings.a11y.shortcut_2"},
+            {"Ctrl+R / F5", "settings.a11y.shortcut_3"},
+            {"Win", "settings.a11y.shortcut_4"},
+            {"Win+E", "settings.a11y.shortcut_5"},
+            {"Win+D", "settings.a11y.shortcut_6"},
+            {"Win+L", "settings.a11y.shortcut_7"},
+            {"Win+Tab", "settings.a11y.shortcut_8"},
+            {"Alt+Tab", "settings.a11y.shortcut_9"},
+            {"Win+Arrows", "settings.a11y.shortcut_10"},
+            {"Ctrl+Alt+F1..F3", "settings.a11y.shortcut_11"},
         };
         ui::String count_pill = ui::String::format("%zu", sizeof(REFS) / sizeof(REFS[0]));
         shortcuts_exp_->set_summary_pill(count_pill.c_str(), PillTone::Neutral);
@@ -1290,7 +1294,7 @@ class AccessibilityPage : public SettingsPage {
             row->set_main_align(ui::MainAlign::SpaceBetween);
             row->set_cross_align(ui::Align::Center);
             row->set_gap(12);
-            auto *lbl = new ui::Label(loc_str(REFS[i].en, REFS[i].es), ui::TextStyle::Body);
+            auto *lbl = new ui::Label(tr(REFS[i].desc_key), ui::TextStyle::Body);
             auto *cap = new StatusPill(REFS[i].keys, PillTone::Neutral, true, false);
             row->add_child(lbl);
             row->add_child(cap);

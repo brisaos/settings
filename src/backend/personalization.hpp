@@ -42,7 +42,7 @@ struct WallpaperEntry {
 
 struct PersonalizationPaths {
     const char *primary_dir = "/usr/share/wallpapers";
-    const char *fallback_dir = "../../os/share/wallpapers";
+    const char *fallback_dir = ""; /* Optional override; empty resolves via BRISA_OS_DIR/exe dir. */
 };
 
 struct PersonalizationState {

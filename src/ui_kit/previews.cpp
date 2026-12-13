@@ -171,19 +171,19 @@ void DesktopPreviewCard::paint(ui::PaintContext &ctx) {
         const gfx::Font *fs = ui::fonts().get(ui::FontRole::Regular, 12u, ctx.scale_120());
         if (ft && ft->valid()) {
             ctx.draw_text(*ft, tx, bounds_.y + 20,
-                          loc_str("Desktop & Theme Preview", "Vista previa del escritorio"),
+                          tr("settings.preview.desktop_theme_preview"),
                           th.text_primary);
         }
         const char *m_str = (th.mode == ui::ThemeMode::Dark)
-                                ? loc_str("Dark Mode", "Modo oscuro")
+                                ? tr("settings.core.dark_mode")
                                 : (th.mode == ui::ThemeMode::HighContrast
-                                       ? loc_str("High Contrast", "Alto contraste")
-                                       : loc_str("Light Mode", "Modo claro"));
+                                       ? tr("settings.core.high_contrast")
+                                       : tr("settings.preview.light_mode"));
         ui::String acc_hex = ConfigStore::format_hex_color(th.accent);
         ui::String line1 = ui::String::format("%s · %s", m_str, acc_hex.c_str());
         ui::String line2 = ui::String::format(
-            "%s: %s", loc_str("Wallpaper", "Fondo"),
-            wallpaper_path_.empty() ? loc_str("Brisa Bloom", "Brisa Bloom") : wallpaper_mode_label(mode_));
+            "%s: %s", tr("settings.pers.wallpaper"),
+            wallpaper_path_.empty() ? tr("settings.preview.brisa_bloom") : wallpaper_mode_label(mode_));
         if (fs && fs->valid()) {
             ctx.draw_text(*fs, tx, bounds_.y + 46, line1.c_str(), th.text_secondary);
             ctx.draw_text(*fs, tx, bounds_.y + 66, line2.c_str(), th.text_secondary);
@@ -296,9 +296,9 @@ void AccentSwatchGrid::paint(ui::PaintContext &ctx) {
     if (fc && fc->valid()) {
         ui::String info = ui::String::format(
             "WCAG 2.1 · %s %.1f:1 · %s %.1f:1 · %s",
-            loc_str("Surface", "Superficie"), static_cast<double>(rep.surface_ratio),
-            loc_str("Text", "Texto"), static_cast<double>(rep.on_accent_ratio),
-            rep.aaa ? "AAA" : (rep.aa ? "AA" : loc_str("Low contrast", "Bajo contraste")));
+            tr("settings.preview.surface"), static_cast<double>(rep.surface_ratio),
+            tr("settings.preview.text"), static_cast<double>(rep.on_accent_ratio),
+            rep.aaa ? "AAA" : (rep.aa ? "AA" : tr("settings.preview.low_contrast")));
         gfx::Color col = rep.aa ? th.success : th.warning;
         ctx.draw_text(*fc, bounds_.x, max_bottom + 10, info.c_str(), col);
     }
@@ -621,8 +621,7 @@ void MonitorMapWidget::paint(ui::PaintContext &ctx) {
     if (monitors_.empty()) {
         if (fc && fc->valid()) {
             ctx.draw_text(*fc, bounds_.x + 20, bounds_.y + bounds_.h / 2 - 8,
-                          loc_str("No active Wayland outputs detected",
-                                  "No se detectaron salidas Wayland activas"),
+                          tr("settings.preview.no_active_wayland_outputs_detected"),
                           th.text_secondary);
         }
         return;
@@ -659,8 +658,10 @@ void MonitorMapWidget::paint(ui::PaintContext &ctx) {
                 ui::String res = ui::String::format("%dx%d · %d Hz", m.mode_w > 0 ? m.mode_w : m.logical_w,
                                                     m.mode_h > 0 ? m.mode_h : m.logical_h, hz);
                 ctx.draw_text(*fc, r.x + 12, r.y + 42, res.c_str(), th.text_secondary);
-                ui::String info = ui::String::format(
-                    "%s%dx", m.primary ? loc_str("Primary · ", "Principal · ") : "", m.scale);
+                ui::String info =
+                    m.primary
+                        ? ui::String::format("%s · %dx", tr("settings.display.primary"), m.scale)
+                        : ui::String::format("%dx", m.scale);
                 ctx.draw_text(*fc, r.x + 12, r.y + 58, info.c_str(),
                               sel ? th.accent : th.text_secondary);
                 ctx.pop_clip();

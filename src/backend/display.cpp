@@ -1,15 +1,13 @@
 #include "backend/display.hpp"
 
+#include "backend/util.hpp"
 #include "xdg-output-unstable-v1-client-protocol.h"
 
 #include <ctype.h>
 #include <dirent.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/un.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -43,23 +41,6 @@ bool is_single_line_ctl_cmd(const char *cmd) {
         if (c == '\r' || (c == '\n' && cmd[i + 1] != '\0') || (c < 0x20 && c != '\n')) {
             return false;
         }
-    }
-    return true;
-}
-
-bool read_first_line_trim(const char *path, char *buf, size_t sz) {
-    if (!path || !buf || sz == 0) return false;
-    FILE *f = fopen(path, "r");
-    if (!f) return false;
-    bool ok = (fgets(buf, static_cast<int>(sz), f) != nullptr);
-    fclose(f);
-    if (!ok) {
-        buf[0] = '\0';
-        return false;
-    }
-    size_t len = strlen(buf);
-    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r' || buf[len - 1] == ' ')) {
-        buf[--len] = '\0';
     }
     return true;
 }
@@ -324,11 +305,11 @@ BacklightState collect_backlight_state(const ConfigStore *cfg, const DisplayPath
                 ui::String dev = ui::String::format("%s/%s", paths.backlight_dir, ent->d_name);
                 ui::String max_p = ui::String::format("%s/max_brightness", dev.c_str());
                 ui::String cur_p = ui::String::format("%s/brightness", dev.c_str());
-                char mbuf[32] = {}, cbuf[32] = {};
-                if (read_first_line_trim(max_p.c_str(), mbuf, sizeof(mbuf)) &&
-                    read_first_line_trim(cur_p.c_str(), cbuf, sizeof(cbuf))) {
-                    int32_t mv = atoi(mbuf);
-                    int32_t cv = atoi(cbuf);
+                ui::String mbuf, cbuf;
+                if (read_first_line_trimmed(max_p.c_str(), &mbuf) &&
+                    read_first_line_trimmed(cur_p.c_str(), &cbuf)) {
+                    int32_t mv = atoi(mbuf.c_str());
+                    int32_t cv = atoi(cbuf.c_str());
                     if (mv > 0) {
                         st.available = true;
                         st.max_raw = mv;
@@ -387,51 +368,14 @@ bool send_compositor_ctl(const ConfigStore *cfg, const char *cmd, ui::String *ou
         sock_path = ui::String::format("%s/compositor-ctl.sock", (rt && rt[0]) ? rt : "/run/user/0");
     }
 
-    struct sockaddr_un addr{};
-    if (sock_path.size() >= sizeof(addr.sun_path)) return false;
-
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) return false;
-    addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path.c_str());
-    if (connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0) {
-        close(fd);
-        return false;
-    }
-
     ui::String wire(cmd);
     if (wire[wire.size() - 1] != '\n') wire.push_back('\n');
-    size_t off = 0;
-    while (off < wire.size()) {
-        struct pollfd wp {
-            fd, POLLOUT, 0
-        };
-        if (poll(&wp, 1, 500) <= 0) {
-            close(fd);
-            return false;
-        }
-        ssize_t w = send(fd, wire.c_str() + off, wire.size() - off, 0);
-        if (w <= 0) {
-            close(fd);
-            return false;
-        }
-        off += static_cast<size_t>(w);
-    }
-
-    char resp[256] = {};
-    struct pollfd rp {
-        fd, POLLIN, 0
-    };
-    if (poll(&rp, 1, 500) <= 0) {
-        close(fd);
+    ui::String resp;
+    if (!unix_sock_exchange(sock_path.c_str(), wire.c_str(), &resp, 500, false) || resp.empty()) {
         return false;
     }
-    ssize_t n = recv(fd, resp, sizeof(resp) - 1, 0);
-    close(fd);
-    if (n <= 0) return false;
-    resp[n] = '\0';
     if (out_resp) *out_resp = resp;
-    return strncmp(resp, "OK", 2) == 0;
+    return strncmp(resp.c_str(), "OK", 2) == 0;
 }
 
 bool save_display_scale_preference(ConfigStore *cfg, const char *output_name, int32_t scale_pct) {

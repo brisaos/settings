@@ -205,6 +205,7 @@ class ExpanderCard : public HighlightCard {
     bool on_pointer(const ui::PointerEvent &ev) override;
     bool on_key(const ui::KeyEvent &ev) override;
     void on_hover_changed(bool hovered) override;
+    void ensure_child_visible(gfx::Rect child_rect) override;
 
     ui::Callback<void(bool expanded)> on_toggle;
 
@@ -233,6 +234,8 @@ class ToastBanner : public ui::Widget {
     void show(const char *message, bool is_error = false, ui::Callback<void()> undo_cb = nullptr);
     void dismiss();
     bool is_shown() const { return shown_; }
+    bool has_undo() const { return shown_ && static_cast<bool>(undo_cb_); }
+    bool trigger_undo();
     const ui::String &message() const { return message_; }
     bool is_error() const { return is_error_; }
 
@@ -240,6 +243,8 @@ class ToastBanner : public ui::Widget {
     void arrange(gfx::Rect bounds) override;
     void paint(ui::PaintContext &ctx) override;
     bool on_pointer(const ui::PointerEvent &ev) override;
+    bool on_key(const ui::KeyEvent &ev) override;
+    void on_focus_changed(bool focused) override;
     void on_hover_changed(bool hovered) override;
 
     ui::Callback<void()> on_dismissed;
@@ -255,6 +260,7 @@ class ToastBanner : public ui::Widget {
     gfx::Rect close_rect_;
     bool hover_undo_;
     bool hover_close_;
+    int32_t focus_slot_;
 };
 
 } // namespace settings

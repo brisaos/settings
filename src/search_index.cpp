@@ -69,6 +69,14 @@ void SearchIndex::add(SearchItem item) {
     idx.folded_desc_es = fold_ascii_lower(item.desc_es.c_str());
     idx.folded_cat_en = fold_ascii_lower(item.category_en.c_str());
     idx.folded_cat_es = fold_ascii_lower(item.category_es.c_str());
+    if (!item.setting_id.empty()) {
+        ui::String tk = ui::String::format("settings.search.%s.title", item.setting_id.c_str());
+        ui::String dk = ui::String::format("settings.search.%s.desc", item.setting_id.c_str());
+        ui::String ck = ui::String::format("settings.search.%s.cat", item.setting_id.c_str());
+        idx.folded_title_act = fold_ascii_lower(tr_or(tk.c_str(), ""));
+        idx.folded_desc_act = fold_ascii_lower(tr_or(dk.c_str(), ""));
+        idx.folded_cat_act = fold_ascii_lower(tr_or(ck.c_str(), ""));
+    }
     idx.folded_keywords = fold_ascii_lower(item.keywords.c_str());
     idx.folded_id = fold_ascii_lower(item.setting_id.c_str());
     idx.item = ui::move(item);
@@ -94,6 +102,11 @@ int32_t SearchIndex::score_item(const IndexedItem &e, const ui::Vec<ui::String> 
         else if (m_tp == 2) best = ui::max(best, 120);
         else if (m_tp == 1) best = ui::max(best, 70);
 
+        int32_t m_tact = match_field(e.folded_title_act, tok);
+        if (m_tact == 3) best = ui::max(best, 200);
+        else if (m_tact == 2) best = ui::max(best, 120);
+        else if (m_tact == 1) best = ui::max(best, 70);
+
         int32_t m_ta = match_field(t_alt, tok);
         if (m_ta == 3) best = ui::max(best, 170);
         else if (m_ta == 2) best = ui::max(best, 95);
@@ -105,12 +118,14 @@ int32_t SearchIndex::score_item(const IndexedItem &e, const ui::Vec<ui::String> 
 
         int32_t m_cp = match_field(c_pri, tok);
         int32_t m_ca = match_field(c_alt, tok);
-        if (m_cp >= 2 || m_ca >= 2) best = ui::max(best, 50);
-        else if (m_cp == 1 || m_ca == 1) best = ui::max(best, 30);
+        int32_t m_cact = match_field(e.folded_cat_act, tok);
+        if (m_cp >= 2 || m_ca >= 2 || m_cact >= 2) best = ui::max(best, 50);
+        else if (m_cp == 1 || m_ca == 1 || m_cact == 1) best = ui::max(best, 30);
 
         int32_t m_dp = match_field(d_pri, tok);
         int32_t m_da = match_field(d_alt, tok);
-        if (m_dp >= 1 || m_da >= 1) best = ui::max(best, 25);
+        int32_t m_dact = match_field(e.folded_desc_act, tok);
+        if (m_dp >= 1 || m_da >= 1 || m_dact >= 1) best = ui::max(best, 25);
 
         if (match_field(e.folded_id, tok) >= 1) {
             best = ui::max(best, 35);

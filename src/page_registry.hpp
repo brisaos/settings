@@ -37,6 +37,10 @@ struct PageMeta {
     bool (*is_available)() = nullptr;
 };
 
+/* Resolves localized page title/subtitle from .lang catalogs with PageMeta fallback. */
+const char *page_title(const PageMeta &m);
+const char *page_subtitle(const PageMeta &m);
+
 /* Decoupled shell services injected into every SettingsPage. */
 struct PageContext {
     ConfigStore *config = nullptr;
