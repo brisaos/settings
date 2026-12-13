@@ -1145,7 +1145,7 @@ void test_ui_kit_previews() {
     col->add_child(mmap);
 
     host.set_root(col, true);
-    host.layout(760, 720);
+    host.layout(760, 1024);
 
     /* Pointer click on 2nd accent swatch and keyboard selection in gallery + monitor map. */
     ui::PointerEvent click;
@@ -1164,16 +1164,31 @@ void test_ui_kit_previews() {
     assert(mmap->on_key(kr));
     assert(sel_mon == 1);
 
-    auto *fb = static_cast<uint32_t *>(calloc(760u * 720u, sizeof(uint32_t)));
+    auto *fb = static_cast<uint32_t *>(calloc(760u * 1024u, sizeof(uint32_t)));
     assert(fb != nullptr);
-    gfx::Canvas c(fb, 760, 720);
+    gfx::Canvas c(fb, 760, 1024);
     ui::set_theme(ui::ThemeMode::Light);
-    host.paint(c, gfx::Rect{0, 0, 760, 720}, 120u);
+    host.paint(c, gfx::Rect{0, 0, 760, 1024}, 120u);
     uint32_t p_light = fb[preview->bounds().y * 760 + preview->bounds().x + 40];
     ui::set_theme(ui::ThemeMode::Dark);
-    host.paint(c, gfx::Rect{0, 0, 760, 720}, 120u);
+    host.paint(c, gfx::Rect{0, 0, 760, 1024}, 120u);
     uint32_t p_dark = fb[preview->bounds().y * 760 + preview->bounds().x + 40];
     assert(p_light != p_dark);
+
+    /* MonitorMapWidget resolution/info text at x = r.x + 12..38 must not be clipped out when fonts exist. */
+    const gfx::Font *fc = ui::fonts().get(ui::FontRole::Regular, 11u, 120u);
+    if (fc && fc->valid()) {
+        gfx::Rect mr0 = mmap->monitor_rect(0);
+        assert(mr0.y + mr0.h <= 1024);
+        int left_band_non_bg = 0;
+        uint32_t bg_sample = fb[(mr0.y + 50) * 760 + mr0.x + 4];
+        for (int32_t y = mr0.y + 40; y < mr0.y + mr0.h - 8; y++) {
+            for (int32_t x = mr0.x + 12; x < mr0.x + 38; x++) {
+                if (fb[y * 760 + x] != bg_sample) left_band_non_bg++;
+            }
+        }
+        assert(left_band_non_bg > 0);
+    }
     free(fb);
 
     ui::set_theme(ui::ThemeMode::Light);

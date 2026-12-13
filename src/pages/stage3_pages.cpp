@@ -209,7 +209,12 @@ class DisplayPage : public SettingsPage {
             it.category_en = "Display";
             it.category_es = "Pantalla";
             it.keywords = "scale hidpi fractional dpi zoom pantalla escala";
-            it.value_provider = []() { return ui::String("100%"); };
+            it.value_provider = [this]() {
+                const ConfigStore *cfg = (ctx_ && ctx_->config) ? ctx_->config : search_config();
+                int32_t scale = cfg ? ui::clamp(cfg->get_int("display.scale_pct", 100), 100, 200)
+                                    : 100;
+                return ui::String::format("%d%%", scale);
+            };
             index.add(ui::move(it));
         }
         {

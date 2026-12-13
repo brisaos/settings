@@ -108,6 +108,7 @@ class MonitorMapWidget : public ui::Widget {
     void set_selected_index(int32_t index);
     int32_t selected_index() const { return selected_idx_; }
     size_t monitor_count() const { return monitors_.size(); }
+    gfx::Rect monitor_rect(size_t index) const;
 
     ui::Size measure(ui::Size available) override;
     void paint(ui::PaintContext &ctx) override;
@@ -118,7 +119,6 @@ class MonitorMapWidget : public ui::Widget {
     ui::Callback<void(int32_t)> on_select;
 
   private:
-    gfx::Rect monitor_rect(size_t index) const;
     int32_t hit_monitor(int32_t x, int32_t y) const;
 
     ui::Vec<MonitorInfo> monitors_;

@@ -185,9 +185,11 @@ class NetworkPage : public SettingsPage {
             ui::String fw_out;
             bool ok = run_firewall_action("status", ctx_ ? ctx_->config : nullptr, NetworkPaths(),
                                           true, &fw_out);
-            fw_exp_->set_summary_pill(ok ? loc_str("nftables", "nftables")
-                                         : loc_str("Host", "Host"),
-                                      ok ? PillTone::Success : PillTone::Neutral);
+            bool active = ok && strstr(fw_out.c_str(), "empty") == nullptr;
+            fw_exp_->set_summary_pill(
+                active ? loc_str("nftables", "nftables")
+                       : (ok ? loc_str("Empty", "Vacío") : loc_str("Host", "Host")),
+                active ? PillTone::Success : (ok ? PillTone::Warning : PillTone::Neutral));
             fw_status_lbl_->set_text(fw_out.c_str());
         }
     }
