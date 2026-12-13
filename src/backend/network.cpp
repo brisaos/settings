@@ -276,6 +276,79 @@ bool run_tool_capture(const char *bin_path, const char *const argv[], ui::String
     return WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
+bool is_valid_hosts_token(const char *tok, size_t len) {
+    if (!tok || len == 0 || len > 253) return false;
+    size_t label_start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i == len || tok[i] == '.') {
+            size_t llen = i - label_start;
+            if (llen == 0 || llen > 63) return false;
+            if (tok[label_start] == '-' || tok[i - 1] == '-') return false;
+            label_start = i + 1;
+        } else {
+            unsigned char c = static_cast<unsigned char>(tok[i]);
+            if (!(isalnum(c) || c == '-')) return false;
+        }
+    }
+    return true;
+}
+
+bool normalize_hosts_names(const char *names, ui::String *out_clean, ui::String *out_err) {
+    if (!names || !names[0]) {
+        if (out_err) *out_err = loc_str("IP and hostname are required", "IP y nombre requeridos");
+        return false;
+    }
+    ui::String clean;
+    size_t i = 0;
+    while (names[i]) {
+        unsigned char c = static_cast<unsigned char>(names[i]);
+        if (c == ' ' || c == '\t') {
+            i++;
+            continue;
+        }
+        if (c == '\n' || c == '\r' || c == '#' || c < 0x20) {
+            if (out_err) {
+                *out_err = loc_str("Invalid characters in hostname",
+                                   "Caracteres inválidos en el nombre de host");
+            }
+            return false;
+        }
+        size_t start = i;
+        while (names[i] && names[i] != ' ' && names[i] != '\t') {
+            unsigned char tc = static_cast<unsigned char>(names[i]);
+            if (tc == '\n' || tc == '\r' || tc == '#' || tc < 0x20) {
+                if (out_err) {
+                    *out_err = loc_str("Invalid characters in hostname",
+                                       "Caracteres inválidos en el nombre de host");
+                }
+                return false;
+            }
+            i++;
+        }
+        size_t tlen = i - start;
+        if (!is_valid_hosts_token(names + start, tlen)) {
+            if (out_err) {
+                *out_err = loc_str("Invalid hostname format", "Formato de nombre de host inválido");
+            }
+            return false;
+        }
+        if (!clean.empty()) clean.push_back(' ');
+        clean.append(names + start, tlen);
+        if (clean.size() > 253) {
+            if (out_err) {
+                *out_err = loc_str("Hostname list too long", "Lista de nombres demasiado larga");
+            }
+            return false;
+        }
+    }
+    if (clean.empty()) {
+        if (out_err) *out_err = loc_str("IP and hostname are required", "IP y nombre requeridos");
+        return false;
+    }
+    if (out_clean) *out_clean = ui::move(clean);
+    return true;
+}
+
 bool is_valid_diag_target(const char *target, ui::String *err_out) {
     if (!target || !target[0]) {
         if (err_out) *err_out = loc_str("Enter a host or IP target", "Ingresá un host o IP");
@@ -454,6 +527,10 @@ bool add_hosts_entry(const char *ip, const char *names, ConfigStore *cfg,
         if (out_err) *out_err = loc_str("Invalid IP address", "Dirección IP inválida");
         return false;
     }
+    ui::String clean_names;
+    if (!normalize_hosts_names(names, &clean_names, out_err)) {
+        return false;
+    }
     ui::String target = cfg ? cfg->resolve_system_path(paths.hosts_path)
                             : ui::String(paths.hosts_path);
     ui::String body;
@@ -470,7 +547,7 @@ bool add_hosts_entry(const char *ip, const char *names, ConfigStore *cfg,
         fclose(f);
     }
     if (!body.empty() && body[body.size() - 1] != '\n') body.push_back('\n');
-    body.append(ui::String::format("%s %s\n", ip, names).c_str());
+    body.append(ui::String::format("%s %s\n", ip, clean_names.c_str()).c_str());
 
     if (!ConfigStore::write_file_atomic(target.c_str(), body.c_str(), body.size())) {
         if (out_err) {

@@ -1230,7 +1230,11 @@ void test_network_backend() {
 
     /* Host editing & DNS saving in sandbox. */
     ui::String err;
-    assert(settings::add_hosts_entry("10.0.2.20", "brisa-srv", &cfg, np, &err));
+    assert(settings::add_hosts_entry("10.0.2.20", "brisa-srv api.local", &cfg, np, &err));
+    assert(!settings::add_hosts_entry("10.0.2.21", "evil\n0.0.0.0 bank", &cfg, np, &err));
+    assert(!settings::add_hosts_entry("10.0.2.21", "bad#comment", &cfg, np, &err));
+    assert(!settings::add_hosts_entry("10.0.2.21", "-leadinghyphen", &cfg, np, &err));
+    assert(!settings::add_hosts_entry("10.0.2.21", "bad..dots", &cfg, np, &err));
     ui::Vec<ui::String> servers;
     servers.push_back(ui::String("9.9.9.9"));
     assert(settings::save_resolv_nameservers(servers, &cfg, np, &err));
