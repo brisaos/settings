@@ -1,5 +1,7 @@
 # Brisa Settings (`settings`)
 
+[![CI](https://github.com/brisaos/settings/actions/workflows/ci.yml/badge.svg)](https://github.com/brisaos/settings/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Native modular system settings application for BrisaOS, built with `libui.a` and static `musl-gcc`. It pairs a clean Windows 11-inspired Fluent UI (Mica window backdrop, Acrylic command overlays, Light/Dark/High Contrast, HiDPI) with instant `Ctrl+K` bilingual search, live previews, keyboard-first navigation, and ~0% idle CPU.
 
 - **Binary:** `/bin/settings` (~2.5 MiB static unstripped)
@@ -23,7 +25,7 @@ Native modular system settings application for BrisaOS, built with `libui.a` and
   - **Accessibility:** Live typography preview, Text Scale (`75%–200%`), High Contrast, Reduced Motion, Always Show Focus Rings, and an expandable BrisaOS keyboard shortcuts cheat sheet.
   - **Lock Screen:** Sign-in profile (`display_name`, username) and SHA-256 salted password management backed by `/etc/brisa-auth.conf` (with live modal configure/set/remove password dialog).
 - **Atomic `ConfigStore` & Host `--sandbox` Safety:** Persists preferences atomically to `~/.config/brisa/settings.conf` (mirroring runtime compatibility files to `$XDG_RUNTIME_DIR/`), and automatically sandboxes writes under `/tmp/brisa-settings-sandbox` (or `os/build/app-sandbox-settings` via `make run-app APP=settings`) when previewed on a non-BrisaOS Linux/WSLg host.
-- **Live OS Sync ([ADR 0020](../../os/docs/decisions/0020-settings-live-sync.md)):** `desktop-shell` watches `$XDG_RUNTIME_DIR` + `/etc/brisa-auth.conf` + `$HOME/.local/share/apps` via non-blocking `inotify`, while `compositor` handles live output scale/position, keymap (`SET_KEYMAP`), and key-repeat (`SET_REPEAT`) commands over `$XDG_RUNTIME_DIR/compositor-ctl.sock`.
+- **Live OS Sync ([ADR 0020](https://github.com/brisaos/brisaos/blob/main/docs/decisions/0020-settings-live-sync.md)):** `desktop-shell` watches `$XDG_RUNTIME_DIR` + `/etc/brisa-auth.conf` + `$HOME/.local/share/apps` via non-blocking `inotify`, while `compositor` handles live output scale/position, keymap (`SET_KEYMAP`), and key-repeat (`SET_REPEAT`) commands over `$XDG_RUNTIME_DIR/compositor-ctl.sock`.
 - **~0% idle CPU:** No background polling; animations disarm their timer immediately upon completion.
 
 ## Keyboard shortcuts
@@ -62,7 +64,18 @@ settings [options]
 
 ## Build & test
 
-Requires an already-built BrisaOS repository (`make` in `../../os`, or set `BRISA_OS_DIR=...`). Everything builds inside Linux (WSL/Ubuntu).
+Requires Linux x86_64 or WSL2 (Ubuntu 24.04 is the reference) and a checkout of [BrisaOS](https://github.com/brisaos/brisaos), which provides the UI toolkit (`libui.a`) and the graphics libraries. The `Makefile` expects it at `../../os`; set `BRISA_OS_DIR=...` to use another path.
+
+```bash
+sudo apt-get install -y build-essential musl-tools linux-libc-dev bison bzip2 meson ninja-build pkg-config python3-mako curl git
+
+git clone https://github.com/brisaos/brisaos.git os
+git clone https://github.com/brisaos/settings.git brisa-apps/settings
+make -C os build-app APP=settings   # builds libui.a, its dependencies and this app
+cd brisa-apps/settings
+```
+
+Then, inside this repository:
 
 ```bash
 make check                 # compile every source with -fanalyzer and -Werror
@@ -108,3 +121,11 @@ bash scripts/test-settings.sh                   # headless QEMU screenshot + liv
 | `src/settings_app.*` | Headless-testable application controller (`SettingsApp`) |
 | `src/main.cpp` | Wayland window, CLI options, `signalfd`, and `[READY]` telemetry |
 | `tests/test_settings.cpp` | Host unit, interaction, and Light/Dark/HC/200% HiDPI render tests |
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). Report security issues privately, as described in [`SECURITY.md`](SECURITY.md).
+
+## License
+
+[MIT](LICENSE). The binary links statically against third-party libraries listed in the BrisaOS [third-party licenses](https://github.com/brisaos/brisaos/blob/main/THIRD_PARTY_LICENSES.md). BrisaOS is an independent project, not affiliated with Microsoft.

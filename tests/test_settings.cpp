@@ -961,36 +961,36 @@ void test_services_and_auth_backends() {
     assert(settings::verify_lock_password(def, ""));
 
     ui::String err;
-    assert(settings::save_lock_profile("Matias", "secret123", false, &cfg, "/etc/brisa-auth.conf",
+    assert(settings::save_lock_profile("Brisa", "secret123", false, &cfg, "/etc/brisa-auth.conf",
                                        &err));
     settings::AuthProfile p1 = settings::load_auth_profile(&cfg);
     assert(!p1.using_default);
-    assert(p1.display_name == "Matias");
+    assert(p1.display_name == "Brisa");
     assert(p1.password_required);
     assert(settings::verify_lock_password(p1, "secret123"));
     assert(!settings::verify_lock_password(p1, "wrong"));
 
     /* Renaming display name preserves password hash. */
-    assert(settings::save_lock_profile("Matias Dev", nullptr, false, &cfg, "/etc/brisa-auth.conf",
+    assert(settings::save_lock_profile("Brisa Dev", nullptr, false, &cfg, "/etc/brisa-auth.conf",
                                        &err));
     settings::AuthProfile p2 = settings::load_auth_profile(&cfg);
-    assert(p2.display_name == "Matias Dev");
+    assert(p2.display_name == "Brisa Dev");
     assert(p2.password_required);
     assert(settings::verify_lock_password(p2, "secret123"));
 
     /* Clearing password removes hash while keeping display name. */
-    assert(settings::save_lock_profile("Matias Dev", nullptr, true, &cfg, "/etc/brisa-auth.conf",
+    assert(settings::save_lock_profile("Brisa Dev", nullptr, true, &cfg, "/etc/brisa-auth.conf",
                                        &err));
     settings::AuthProfile p3 = settings::load_auth_profile(&cfg);
     assert(!p3.password_required);
-    assert(p3.display_name == "Matias Dev");
+    assert(p3.display_name == "Brisa Dev");
 
     /* Auth file must be 0600 and preserve comments & other user entries. */
     ui::String auth_p = cfg.resolve_system_path("/etc/brisa-auth.conf");
     struct stat auth_st {};
     assert(stat(auth_p.c_str(), &auth_st) == 0 && (auth_st.st_mode & 0777) == 0600);
     write_text_file(auth_p.c_str(), "# header\nbrisa:Brisa::\nalice:Alice Dev:s1:h1\n");
-    assert(settings::save_lock_profile("Matias", "pw123", false, &cfg, "/etc/brisa-auth.conf", &err));
+    assert(settings::save_lock_profile("Brisa", "pw123", false, &cfg, "/etc/brisa-auth.conf", &err));
     FILE *af = fopen(auth_p.c_str(), "r");
     assert(af != nullptr);
     ui::String acontent;
